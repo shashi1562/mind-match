@@ -1,0 +1,108 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-surface font-body text-ink antialiased;
+    margin: 0;
+    min-height: 100svh;
+    overscroll-behavior-y: none;
+  }
+
+  button {
+    font-family: inherit;
+    touch-action: manipulation;
+  }
+
+  :focus-visible {
+    outline: 3px solid theme('colors.sunny.DEFAULT');
+    outline-offset: 3px;
+  }
+
+  ::selection {
+    background: theme('colors.sunny.DEFAULT');
+    color: theme('colors.ink.DEFAULT');
+  }
+}
+
+@layer components {
+  /* The violet sky every screen sits under. Fixed so it never scrolls away. */
+  .sky-bg {
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    background:
+      radial-gradient(120% 70% at 85% 8%, #C44FD0 0%, transparent 55%),
+      linear-gradient(170deg, #7C5CE6 0%, #6D45DE 42%, #5B36C4 100%);
+  }
+
+  /* Dot grid, the way kids' game UIs always do it. */
+  .sky-dots {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background-image: radial-gradient(circle, rgba(255, 255, 255, 0.16) 1.4px, transparent 1.5px);
+    background-size: 26px 26px;
+    -webkit-mask-image: linear-gradient(to bottom, black 0%, transparent 72%);
+    mask-image: linear-gradient(to bottom, black 0%, transparent 72%);
+    pointer-events: none;
+  }
+
+  .rays {
+    background: repeating-conic-gradient(
+      from 0deg,
+      rgba(255, 255, 255, 0.1) 0deg 8deg,
+      transparent 8deg 16deg
+    );
+  }
+
+  /* Chunky buttons with a solid bottom edge that squashes when pressed. */
+  .pop {
+    @apply relative inline-flex select-none items-center justify-center gap-2 rounded-2xl font-display font-semibold shadow-pop transition-[transform,box-shadow] duration-75;
+  }
+  .pop:active:not(:disabled) {
+    @apply translate-y-[4px] shadow-[0_2px_0_var(--pop)];
+  }
+  .pop:disabled {
+    @apply cursor-not-allowed opacity-50;
+  }
+
+  .card {
+    @apply rounded-4xl bg-white shadow-card;
+  }
+
+  .pill {
+    @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-display text-sm font-semibold;
+  }
+
+  .glass {
+    @apply rounded-full bg-white/20 text-white backdrop-blur-sm;
+  }
+
+  .safe-b {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+
+  .no-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-bar {
+    scrollbar-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
