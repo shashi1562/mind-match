@@ -36,8 +36,10 @@
         "round": { ".read": "auth != null" },
 
         "answers": {
+          ".read": "auth != null && (root.child('mindmatchRooms').child($code).child('meta/status').val() == 'reveal' || root.child('mindmatchRooms').child($code).child('meta/status').val() == 'done')",
+
           "$uid": {
-            ".read": "auth != null && (auth.uid == $uid || root.child('mindmatchRooms').child($code).child('meta/status').val() == 'reveal' || root.child('mindmatchRooms').child($code).child('meta/status').val() == 'done')"
+            ".read": "auth != null && auth.uid == $uid"
           }
         }
       }

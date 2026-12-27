@@ -100,6 +100,14 @@ try {
   bad('read own answer while the round is open', e)
 }
 
+// And the answers node as a whole must NOT be, or one read takes the lot.
+try {
+  await get(at('answers'))
+  bad('read the WHOLE answers node mid-round - the privacy rule is NOT in force')
+} catch {
+  ok('the answers node as a whole is denied while the round is open')
+}
+
 // Somebody else's must NOT be, while the round is open. This is the game.
 try {
   await get(at(`answers/${OTHER}`))
@@ -119,14 +127,17 @@ try {
   bad("another player's answer at the reveal", e)
 }
 
-// And the whole answers node, which is what the host reads to score.
+// And the whole answers node in ONE read, which is what the host does to
+// score the round. Read rules cascade down but do not aggregate up: a grant
+// on every answers/$uid child does NOT grant a read of the answers parent,
+// so this needs its own rule and is the check that caught its absence.
 try {
   const snap = await get(at('answers'))
   Object.keys(snap.val() ?? {}).length === 2
-    ? ok('read every answer at the reveal')
+    ? ok('read every answer in one go at the reveal')
     : bad('could not read the full answer set at the reveal')
 } catch (e) {
-  bad('read every answer at the reveal', e)
+  bad('read every answer in one go at the reveal', e)
 }
 
 try {

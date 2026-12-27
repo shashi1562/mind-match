@@ -58,13 +58,20 @@ The one thing that would ruin the game is reading somebody else's answer
 before you have given yours, so the database rules — not the client — are what
 prevent it.
 
-`answers/$uid` is readable **by its owner**, and by everybody **once the round
-has been called**. That leaves a chicken and egg: scoring needs the answers,
-but the answers only open at the reveal. It is solved with
-`round/answered/$uid`, a public flag that carries no content — just the fact
-that somebody has submitted. That is enough to know when the round is
-complete, and to draw *"5 of 8 in"* while it runs. The host flips the room to
-`reveal`, which opens the answers, and only then works out the score.
+`answers/$uid` is readable **by its owner** at any time. The `answers` node
+itself is readable **only once the round has been called** — and that is a
+second, separate rule, because Realtime Database read rules cascade *down* but
+do not aggregate *up*: granting a read on every child does not grant a read of
+the parent, and scoring is one read of the parent. Getting this wrong fails
+silently until a round tries to settle, which is why
+`scripts/check-db.mjs` asserts both halves.
+
+That leaves a chicken and egg: scoring needs the answers, but the answers only
+open at the reveal. It is solved with `round/answered/$uid`, a public flag that
+carries no content — just the fact that somebody has submitted. That is enough
+to know when the round is complete, and to draw *"5 of 8 in"* while it runs.
+The host flips the room to `reveal`, which opens the answers, and only then
+works out the score.
 
 ## Firebase
 
