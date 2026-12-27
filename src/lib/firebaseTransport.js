@@ -4,17 +4,20 @@
  * It exposes the same surface as mockTransport, so the UI does not know or
  * care which one it is talking to.
  *
- * Two things shape the design:
+ * The shape of this file is set by one problem: nobody may read anybody
+ * else's answer while the round is open, or the game is pointless. So
  *
- * 1. There is no read permission on the room node itself. Read is granted per
- *    child path, because Realtime Database read rules cascade downward and a
- *    read on the room would expose every secret inside it. So this subscribes
- *    to each child separately and reassembles a flat room object locally.
+ * 1. There is no read permission on the room node itself — read rules cascade
+ *    downward, and a read on the room would expose every answer inside it.
+ *    Each child path is subscribed to separately and reassembled locally.
  *
- * 2. Because of that, a transaction cannot run on the room node. Turn handover
- *    runs as a transaction on `turn` alone — the one piece two players can
- *    genuinely race for — and the rest is written as a single multi-path
- *    update immediately after.
+ * 2. `answers/$uid` is readable by its owner, and by everybody once the round
+ *    has been called. Which leaves a chicken and egg: scoring needs the
+ *    answers, but the answers only open at the reveal. It is solved with
+ *    `round/answered/$uid` — a public flag carrying no content, just the fact
+ *    that somebody has submitted. That is enough to know when the round is
+ *    complete, and to draw "5 of 8 in" while it runs. The host flips the room
+ *    to `reveal`, which opens the answers, and only then works out the score.
  */
 import { initializeApp, getApps } from 'firebase/app'
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth'
@@ -32,34 +35,22 @@ import {
 } from 'firebase/database'
 import { firebaseConfig, INDEX, ROOMS, ROOM_TTL_MS } from './firebaseConfig.js'
 import { staleCodes } from './sweep.js'
-import { allReady, randomIdentity, resolveIdentity, targetFor } from './picks.js'
-import { DECKS } from '../data/decks.js'
-import { shuffle } from './game.js'
+import { makeRoomCode, seatOrder, successorHost } from './room.js'
 import {
-  answererSeat,
-  isGameOver,
-  makeRoomCode,
-  nextSeat,
-  seatOrder,
-  successorHost,
-} from './room.js'
-import {
+  DEFAULT_ROUNDS,
   RoomError,
-  answerPending,
-  applyAction,
-  askQuestion,
-  beginPlay,
+  advanceRound,
+  authorUid,
   chatMessage,
-  dealRound,
-  openChoosing,
-  judgeGuess,
+  closeRound,
   kickPlayer,
-  proposeGuess,
   startRoom,
-  voidPending,
+  submitAnswer,
+  submitQuestion,
 } from './online.js'
+import { cleanAnswer, cleanQuestion, isAnswered } from './match.js'
 
-const deps = { nextSeat, isGameOver, shuffle }
+const DEFAULT_SETTINGS = { rounds: DEFAULT_ROUNDS, answerSeconds: 0 }
 
 let app = null
 let authReady = null
@@ -75,7 +66,7 @@ function boot() {
           resolve(user.uid)
         }
       })
-      signInAnonymously(auth).catch((e) => {
+      signInAnonymously(auth).catch(() => {
         stop()
         reject(
           new RoomError(
@@ -89,12 +80,16 @@ function boot() {
   return { db: getDatabase(app), authReady }
 }
 
-/** History is push-keyed in the database; the reducer wants an ordered array. */
-function historyToArray(obj) {
+/** History and chat are push-keyed in the database; the UI wants an array. */
+function toArray(obj) {
   if (!obj) return []
   return Object.entries(obj)
     .sort(([ka, a], [kb, b]) => (a.at ?? 0) - (b.at ?? 0) || (ka < kb ? -1 : 1))
     .map(([, v]) => v)
+}
+
+function blankRound() {
+  return { creatorUid: null, question: '', openedAt: 0, deadline: null, answered: {}, answers: {} }
 }
 
 export function createFirebaseTransport() {
@@ -103,58 +98,60 @@ export function createFirebaseTransport() {
   let me = null
   let code = ''
   let unsubs = []
-  const secretUnsubs = new Map()
+  const answerUnsubs = new Map()
   const listeners = new Set()
-  let destroyed = false
 
   // Local mirror, assembled from the child paths we are allowed to read.
   let mirror = {
     code: '',
     status: 'lobby',
     hostId: null,
-    settings: { rounds: 4, turnSeconds: 0 },
+    settings: { ...DEFAULT_SETTINGS },
     roundNo: 1,
-    used: [],
     totals: {},
+    scores: {},
     players: {},
-    progress: {},
-    secrets: {},
+    order: [],
+    round: blankRound(),
     history: [],
     chat: [],
-    turn: { seat: 0, pending: null },
-    order: [],
   }
 
   const at = (p) => dbRef(db, `${ROOMS}/${code}${p ? `/${p}` : ''}`)
   const emit = () => {
-    const snap = { ...mirror, order: seatOrder(mirror.players) }
-    mirror.order = snap.order
+    mirror.order = seatOrder(mirror.players)
+    const snap = { ...mirror, round: { ...mirror.round } }
     listeners.forEach((cb) => cb(snap))
   }
 
-  function watchSecrets() {
-    const wanted = new Set(
-      Object.keys(mirror.players).filter((uid) => uid !== me || mirror.status === 'done'),
-    )
-    for (const [uid, off] of secretUnsubs) {
+  /**
+   * Subscribe to the answers we are allowed to see: always our own, and
+   * everybody's once the round has been called. A denied read is the rule
+   * doing its job, so it must never take the game down.
+   */
+  function watchAnswers() {
+    const open = ['reveal', 'done'].includes(mirror.status)
+    const wanted = new Set(open ? Object.keys(mirror.players) : me ? [me] : [])
+
+    for (const [uid, off] of answerUnsubs) {
       if (!wanted.has(uid)) {
         off()
-        secretUnsubs.delete(uid)
+        answerUnsubs.delete(uid)
+        delete mirror.round.answers[uid]
       }
     }
     for (const uid of wanted) {
-      if (secretUnsubs.has(uid)) continue
+      if (answerUnsubs.has(uid)) continue
       const off = onValue(
-        at(`secrets/${uid}`),
+        at(`answers/${uid}`),
         (s) => {
-          if (s.exists()) mirror.secrets[uid] = s.val()
+          if (s.exists()) mirror.round.answers[uid] = s.val()
+          else delete mirror.round.answers[uid]
           emit()
         },
-        // Our own secret is denied while the room is live. That is the rule
-        // working, not a failure, so it must not take the game down.
         () => {},
       )
-      secretUnsubs.set(uid, off)
+      answerUnsubs.set(uid, off)
     }
   }
 
@@ -162,7 +159,7 @@ export function createFirebaseTransport() {
     const child = (path, apply) =>
       onValue(at(path), (s) => {
         apply(s.val())
-        if (path === 'players' || path === 'meta') watchSecrets()
+        if (['players', 'meta', 'round'].includes(path)) watchAnswers()
         emit()
       })
 
@@ -170,26 +167,24 @@ export function createFirebaseTransport() {
       child('meta', (v) => {
         mirror.status = v?.status ?? 'lobby'
         mirror.hostId = v?.hostId ?? null
-        mirror.settings = v?.settings ?? { rounds: 4, turnSeconds: 0 }
+        mirror.settings = { ...DEFAULT_SETTINGS, ...(v?.settings ?? {}) }
         mirror.roundNo = v?.roundNo ?? 1
-        mirror.used = v?.used ?? []
         mirror.totals = v?.totals ?? {}
+        mirror.scores = v?.scores ?? {}
         mirror.code = code
       }),
       child('players', (v) => {
         mirror.players = v ?? {}
       }),
-      child('progress', (v) => {
-        mirror.progress = v ?? {}
-      }),
-      child('turn', (v) => {
-        mirror.turn = v ?? { seat: 0, pending: null }
+      child('round', (v) => {
+        // `answers` is stitched in by watchAnswers, so it survives this write.
+        mirror.round = { ...blankRound(), ...(v ?? {}), answers: mirror.round.answers }
       }),
       child('history', (v) => {
-        mirror.history = historyToArray(v)
+        mirror.history = toArray(v)
       }),
       child('chat', (v) => {
-        mirror.chat = historyToArray(v)
+        mirror.chat = toArray(v)
       }),
     ]
   }
@@ -203,8 +198,8 @@ export function createFirebaseTransport() {
     const players = (await get(at('players'))).val() ?? {}
     const alreadyIn = Boolean(players[me])
 
-    // Somebody who is already in the room is reconnecting, not joining: a
-    // refreshed phone must be able to get back to the game it is in.
+    // Somebody already in the room is reconnecting, not joining: a refreshed
+    // phone must be able to get back to the game it is in.
     if (meta.val().status !== 'lobby' && !alreadyIn) {
       throw new RoomError('in-progress', 'That game has already started.')
     }
@@ -213,7 +208,6 @@ export function createFirebaseTransport() {
     }
 
     await set(at(`players/${me}`), {
-      // A reconnecting player keeps the name and seat they already had.
       name: alreadyIn ? players[me].name : String(name || 'Player').slice(0, 14),
       joinedAt: players[me]?.joinedAt ?? Date.now(),
       online: true,
@@ -223,38 +217,18 @@ export function createFirebaseTransport() {
     return code
   }
 
-  /**
-   * Claim the turn, then write the rest. The transaction is what stops two
-   * phones consuming the same turn; it aborts if the seat has already moved
-   * or the pending question is not the one we acted on.
-   */
-  async function commit(next, { expectSeat, expectPending }) {
-    const claimed = await runTransaction(at('turn'), (cur) => {
-      const now = cur ?? { seat: 0, pending: null }
-      if (now.seat !== expectSeat) return undefined // somebody else moved first
-      const pendingNow = now.pending?.at ?? null
-      if ((expectPending ?? null) !== pendingNow) return undefined
-      return next.turn
-    })
-    if (!claimed.committed) {
-      throw new RoomError('out-of-sync', 'That turn has already been played. Catching up…')
-    }
-
-    const patch = { 'meta/status': next.status, 'meta/totals': next.totals ?? {} }
-    for (const uid of Object.keys(next.progress ?? {})) {
-      patch[`progress/${uid}`] = next.progress[uid]
-    }
-    const added = next.history.length - mirror.history.length
-    if (added > 0) {
-      for (const entry of next.history.slice(-added)) {
-        patch[`history/${push(at('history')).key}`] = entry
-      }
-    }
-    await update(at(''), patch)
+  /** Read every answer now that the reveal has opened them. */
+  async function readAnswers() {
+    const snap = await get(at('answers'))
+    return snap.val() ?? {}
   }
 
-  const activeUid = () => mirror.order[mirror.turn?.seat ?? -1]
-  const answerer = () => mirror.order[answererSeat(mirror.order, mirror.turn.seat)]
+  /** The room as the reducer wants it, with whatever answers we can see. */
+  const snapshot = (answers = mirror.round.answers) => ({
+    ...mirror,
+    order: seatOrder(mirror.players),
+    round: { ...mirror.round, answers },
+  })
 
   return {
     get me() {
@@ -266,36 +240,33 @@ export function createFirebaseTransport() {
 
     subscribe(cb) {
       listeners.add(cb)
-      cb({ ...mirror })
+      cb(snapshot())
       return () => listeners.delete(cb)
     },
 
-    async create(name, packs, settings) {
+    async create(name, settings) {
       me = await ready
       // Claim the code with a transaction rather than check-then-write: two
       // phones opening a room at the same instant could otherwise both see a
       // free code and both take it. It is also one round trip instead of two.
       for (let tries = 0; tries < 5; tries++) {
         const candidate = makeRoomCode()
-        const claim = await runTransaction(
-          dbRef(db, `${ROOMS}/${candidate}/meta`),
-          (cur) =>
-            cur
-              ? undefined // somebody is already in there; back off and reroll
-              : {
-                  status: 'lobby',
-                  hostId: me,
-                  packs: packs ?? ['stars', 'deep'],
-                  settings: settings ?? { rounds: 4, turnSeconds: 0 },
-                  createdAt: Date.now(),
-                },
+        const claim = await runTransaction(dbRef(db, `${ROOMS}/${candidate}/meta`), (cur) =>
+          cur
+            ? undefined // somebody is already in there; back off and reroll
+            : {
+                status: 'lobby',
+                hostId: me,
+                settings: { ...DEFAULT_SETTINGS, ...(settings ?? {}) },
+                roundNo: 1,
+                createdAt: Date.now(),
+              },
         )
         if (!claim.committed) continue
 
         code = candidate
-        // Everything else the room needs, in a single write.
         await update(at(''), {
-          turn: { seat: 0, pending: null, round: 1, deadline: null },
+          round: blankRound(),
           [`players/${me}`]: {
             name: String(name || 'Player').slice(0, 14),
             joinedAt: Date.now(),
@@ -309,7 +280,6 @@ export function createFirebaseTransport() {
         // awaited: cleanup must never slow down or fail opening a room.
         set(dbRef(db, `${INDEX}/${code}`), { at: Date.now() }).catch(() => {})
         sweepAbandoned(code).catch(() => {})
-
         return code
       }
       throw new RoomError('no-code', 'Could not open a room. Try again.')
@@ -317,158 +287,134 @@ export function createFirebaseTransport() {
 
     join,
 
+    /** Host: open round one. */
     async start() {
-      const order = seatOrder(mirror.players)
-      const packs = (await get(at('meta/packs'))).val() ?? ['stars', 'deep']
-      const cards = packs.flatMap((id) => DECKS[id]?.cards ?? [])
-      const next = startRoom({ ...mirror, order }, cards.length ? cards : DECKS.all.cards, deps)
+      const next = startRoom(snapshot({}), { at: Date.now() })
       set(dbRef(db, `${INDEX}/${code}`), { at: Date.now() }).catch(() => {})
       await update(at(''), {
-        'meta/status': 'playing',
-        'meta/roundNo': 1,
-        'meta/used': next.used ?? [],
+        'meta/status': next.status,
+        'meta/roundNo': next.roundNo,
         'meta/totals': {},
-        turn: next.turn,
-        progress: next.progress,
-        secrets: next.secrets,
+        'meta/scores': {},
+        round: { ...blankRound(), creatorUid: next.round.creatorUid, openedAt: next.round.openedAt },
+        answers: null,
+        history: null,
       })
-    },
-
-    /** The identities everybody can see — used to avoid handing out a double. */
-    takenActors() {
-      return Object.values(mirror.secrets ?? {}).map((x) => x?.actor).filter(Boolean)
-    },
-
-    /** Who I am choosing for this round. */
-    myTarget() {
-      return targetFor(mirror.order, me)
     },
 
     /**
-     * Put a random identity on my target straight away, so a round can always
-     * start even if somebody never decides. It is overwritten the moment they
-     * choose, and I am never the target, so nothing of mine is exposed.
+     * The author commits question and answer together. The answer goes to
+     * `answers/<me>`, which nobody else can read yet; the question and the
+     * flag are public, because the room needs both to get going.
      */
-    async seedTarget(cards) {
-      const target = targetFor(mirror.order, me)
-      if (!target) return
-      const already = mirror.secrets?.[target]
-      if (already?.actor) return
-      const pick = randomIdentity(cards, this.takenActors())
-      if (pick) await set(at(`secrets/${target}`), pick)
-    },
-
-    /** Name my target, or take whatever they have been seeded with. */
-    async choose(name, cards) {
-      const target = targetFor(mirror.order, me)
-      if (!target) throw new RoomError('no-target', 'There is nobody to choose for.')
-      const pick = name ? resolveIdentity(name, cards) : randomIdentity(cards, this.takenActors())
-      if (!pick) throw new RoomError('empty-pick', 'Type a name, or take a random one.')
-      await update(at(''), { [`secrets/${target}`]: pick, [`players/${me}/ready`]: true })
-    },
-
-    /** Host: open the choosing phase for a round. */
-    async openPicking(roundNo) {
-      const next = openChoosing({ ...mirror }, { roundNo })
-      const patch = {
-        'meta/status': 'choosing',
-        'meta/roundNo': next.roundNo,
-        turn: next.turn,
-        history: null,
-      }
-      for (const uid of mirror.order ?? []) patch[`players/${uid}/ready`] = null
-      // A new round starts from a clean slate of identities.
-      if (roundNo > 1) patch.secrets = null
-      await update(at(''), patch)
-    },
-
-    /** Host: everybody has one, so play. */
-    async beginPlay() {
-      const next = beginPlay({ ...mirror })
-      const patch = {
-        'meta/status': 'playing',
-        'meta/used': next.used,
-        turn: next.turn,
-        progress: next.progress,
-        history: null,
-      }
-      for (const uid of mirror.order ?? []) patch[`players/${uid}/ready`] = null
-      await update(at(''), patch)
-    },
-
-    everyoneReady() {
-      return allReady(mirror.players, mirror.order)
-    },
-
-    /** Host deals the next round: new actors, scores carried, feed wiped. */
-    async nextRound() {
-      const packs = (await get(at('meta/packs'))).val() ?? ['stars', 'deep']
-      const cards = packs.flatMap((id) => DECKS[id]?.cards ?? [])
-      const next = dealRound({ ...mirror }, cards.length ? cards : DECKS.all.cards, deps, {
-        roundNo: (mirror.roundNo ?? 1) + 1,
-      })
+    async submitQuestion(question, answer) {
+      const now = Date.now()
+      const next = submitQuestion(snapshot(), { by: me, question, answer, at: now })
       await update(at(''), {
-        'meta/status': 'playing',
-        'meta/roundNo': next.roundNo,
-        'meta/used': next.used,
-        'meta/totals': next.totals ?? {},
-        turn: next.turn,
-        progress: next.progress,
-        secrets: next.secrets,
-        history: null,
+        'meta/status': 'answering',
+        round: {
+          creatorUid: me,
+          question: cleanQuestion(question),
+          openedAt: now,
+          deadline: next.round.deadline,
+          answered: { [me]: true },
+        },
+        [`answers/${me}`]: { text: cleanAnswer(answer), at: now },
       })
     },
 
-    async ask(question) {
-      const next = askQuestion(
-        { ...mirror, order: mirror.order },
-        { by: me, question, answererUid: answerer(), at: Date.now() },
+    /**
+     * One player's answer, written straight to their own private path. The
+     * transaction on the flag is what stops a double submission from a phone
+     * that tapped twice on a slow connection.
+     */
+    async submitAnswer(text) {
+      const now = Date.now()
+      // Validated against the reducer first, so the UI gets the same message
+      // whichever transport it is on.
+      submitAnswer(snapshot(), { by: me, text, at: now }, { autoClose: false })
+
+      const claimed = await runTransaction(at(`round/answered/${me}`), (cur) =>
+        cur ? undefined : true,
       )
-      await set(at('turn'), next.turn)
+      if (!claimed.committed) throw new RoomError('already-answered', 'You have already answered.')
+      await set(at(`answers/${me}`), { text: cleanAnswer(text), at: now })
     },
 
-    async answer(ans) {
-      const pendingAt = mirror.turn.pending?.at ?? null
-      const next = answerPending({ ...mirror }, { by: me, answer: ans, at: Date.now() }, deps)
-      await commit(next, { expectSeat: mirror.turn.seat, expectPending: pendingAt })
+    /** Is everybody in? Read from the public flags, which carry no content. */
+    everyoneAnswered() {
+      const flags = mirror.round?.answered ?? {}
+      const order = seatOrder(mirror.players)
+      return order.length > 0 && order.every((uid) => flags[uid])
     },
 
-    async skipAnswer() {
-      const next = voidPending({ ...mirror }, { by: me })
-      await set(at('turn'), next.turn)
+    answeredCount() {
+      const flags = mirror.round?.answered ?? {}
+      return seatOrder(mirror.players).filter((uid) => flags[uid]).length
     },
 
-    /** Put the guess to the judge. We are the one player who cannot rule on it. */
-    async guess(name) {
-      const next = proposeGuess(
-        { ...mirror },
-        { by: me, guess: name, answererUid: answerer(), at: Date.now() },
-      )
-      await set(at('turn'), next.turn)
+    /**
+     * Host: call the round. Two steps, and they must be in this order —
+     * flipping the status is what opens the answers for reading, and the
+     * score cannot be worked out until they are open.
+     */
+    async closeNow() {
+      if (!['answering', 'reveal'].includes(mirror.status)) return
+      if (mirror.status === 'answering') await set(at('meta/status'), 'reveal')
+
+      const answers = await readAnswers()
+      const next = closeRound(snapshot(answers), { at: Date.now() })
+
+      const patch = {
+        'meta/status': next.status,
+        'meta/scores': next.scores,
+        'meta/totals': next.totals,
+        'round/deadline': null,
+      }
+      const entry = next.history[next.history.length - 1]
+      if (entry) patch[`history/${push(at('history')).key}`] = entry
+      await update(at(''), patch)
     },
 
-    async judge(correct) {
-      const pendingAt = mirror.turn.pending?.at ?? null
-      const next = judgeGuess({ ...mirror }, { by: me, correct, at: Date.now() }, deps)
-      await commit(next, { expectSeat: mirror.turn.seat, expectPending: pendingAt })
+    /** Host: on to the next round, with a clean slate of answers. */
+    async nextRound() {
+      const next = advanceRound(snapshot(), { at: Date.now() })
+      await update(at(''), {
+        'meta/status': next.status,
+        'meta/roundNo': next.roundNo,
+        'meta/scores': {},
+        round: { ...blankRound(), creatorUid: next.round.creatorUid, openedAt: next.round.openedAt },
+        answers: null,
+      })
     },
 
     /** Host only. The rule allows the write; the reducer decides if it is legal. */
     async kick(uid) {
-      const next = kickPlayer({ ...mirror }, { by: me, uid }, deps)
-      await update(at(''), {
+      const next = kickPlayer(snapshot(), { by: me, uid, at: Date.now() })
+      const patch = {
         [`players/${uid}`]: null,
-        [`progress/${uid}`]: null,
-        [`secrets/${uid}`]: null,
-        turn: next.turn,
+        [`answers/${uid}`]: null,
+        [`round/answered/${uid}`]: null,
+        [`meta/totals/${uid}`]: null,
         'meta/status': next.status,
-      })
+      }
+      // A round that had to be re-opened needs its author and answers reset.
+      if (next.status === 'writing') {
+        patch.round = {
+          ...blankRound(),
+          creatorUid: next.round.creatorUid,
+          openedAt: next.round.openedAt,
+        }
+        patch.answers = null
+      }
+      await update(at(''), patch)
+      // Losing the last outstanding answer ends the round; we are the host,
+      // so it falls to us to settle it.
+      if (next.status === 'reveal') await this.closeNow()
     },
 
-    /** The turn timer ran out, or somebody skipped. Costs nothing. */
-    async pass() {
-      const next = applyAction({ ...mirror }, { by: me, type: 'pass', at: Date.now() }, deps)
-      await commit(next, { expectSeat: mirror.turn.seat, expectPending: null })
+    async setSettings(next) {
+      await update(at('meta'), { settings: { ...mirror.settings, ...next } })
     },
 
     async sendChat(text) {
@@ -481,22 +427,13 @@ export function createFirebaseTransport() {
       if (msg) await set(dbRef(db, `${ROOMS}/${code}/chat/${push(at('chat')).key}`), msg)
     },
 
-    async setSettings(next) {
-      await update(at('meta'), { settings: { ...mirror.settings, ...next } })
-    },
-
-    async showFilm() {
-      const next = applyAction({ ...mirror }, { by: me, type: 'film', at: Date.now() }, deps)
-      await commit(next, { expectSeat: mirror.turn.seat, expectPending: null })
-    },
-
     async leave() {
       if (!me || !code) return
       try {
         // Hand the room on before going, so nobody is left in a lobby that
-        // can never be dealt.
+        // can never be started.
         if (mirror.hostId === me) {
-          const heir = successorHost(mirror.players, mirror.order, me)
+          const heir = successorHost(mirror.players, seatOrder(mirror.players), me)
           if (heir) await set(at('meta/hostId'), heir)
         }
         await set(at(`players/${me}/online`), false)
@@ -518,20 +455,18 @@ export function createFirebaseTransport() {
     },
 
     destroy() {
-      destroyed = true
       unsubs.forEach((off) => off())
-      secretUnsubs.forEach((off) => off())
-      secretUnsubs.clear()
+      answerUnsubs.forEach((off) => off())
+      answerUnsubs.clear()
       unsubs = []
       listeners.clear()
     },
 
-    get activeUid() {
-      return activeUid()
+    get authorUid() {
+      return authorUid(snapshot())
     },
   }
 }
-
 
 /**
  * Remove rooms nobody has touched in a long time, plus their index entries.

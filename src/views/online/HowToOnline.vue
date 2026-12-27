@@ -1,64 +1,99 @@
 <script setup>
 import { useRoomStore } from '../../stores/room.js'
-import { SCORE } from '../../lib/game.js'
 import PopButton from '../../components/PopButton.vue'
+import Icon from '../../components/Icon.vue'
 
 const room = useRoomStore()
 
 const steps = [
-  { n: '1', tone: 'bg-sky', t: 'Everyone gets a card', d: 'An actor is dealt to each player. Every other phone shows yours. Yours never shows it to you.' },
-  { n: '2', tone: 'bg-tangerine', t: 'One move per turn', d: 'Ask a yes/no question, make a guess, or pay to reveal one of your own films. One of the three — not two.' },
-  { n: '3', tone: 'bg-bubblegum', t: 'One person answers', d: 'The player to your left answers, and it rotates. If a question cannot honestly be answered, they bounce it back and it costs you nothing.' },
-  { n: '4', tone: 'bg-grass', t: 'Race for the podium', d: 'Solve it and you are out of the running order but still answer for everyone else. When the podium fills, the game ends.' },
+  {
+    icon: 'bulb',
+    tone: 'bg-tangerine',
+    t: 'One of you writes',
+    d: 'Each round a different player writes a question and their own answer to it. Nobody else sees either one yet.',
+  },
+  {
+    icon: 'chat',
+    tone: 'bg-sky',
+    t: 'Everyone answers',
+    d: 'The question goes up on every phone. Type the first thing that comes to mind — you are trying to land on what other people will say.',
+  },
+  {
+    icon: 'users',
+    tone: 'bg-grass',
+    t: 'Matches pay',
+    d: 'You score 2 points for every other player who gave the same answer as you. That includes the person who wrote the question.',
+  },
+  {
+    icon: 'trophy',
+    tone: 'bg-bubblegum',
+    t: 'Most points wins',
+    d: 'Scores carry across every round. The question passes to the next player each time.',
+  },
 ]
 </script>
 
 <template>
-  <div class="flex flex-1 flex-col pt-2">
-    <h1 class="text-center font-display text-3xl font-bold text-white">How to play</h1>
+  <div class="flex flex-1 flex-col">
+    <h1 class="px-1 font-display text-3xl font-bold text-white">How to play</h1>
+    <p class="mt-1 px-1 text-sm font-semibold text-white/70">
+      Think like the room, not like yourself.
+    </p>
 
-    <div class="card mt-5 space-y-3 p-4">
-      <div v-for="s in steps" :key="s.n" class="flex gap-3">
-        <span
-          class="grid h-9 w-9 shrink-0 place-items-center rounded-2xl font-display text-lg font-bold text-white shadow-inset"
-          :class="s.tone"
-          >{{ s.n }}</span
-        >
-        <div>
-          <h2 class="font-display text-base font-bold text-ink">{{ s.t }}</h2>
-          <p class="mt-0.5 text-sm leading-snug text-ink-soft">{{ s.d }}</p>
-        </div>
-      </div>
+    <div class="card mt-4 p-5">
+      <ol class="space-y-4">
+        <li v-for="(s, i) in steps" :key="s.t" class="flex gap-3">
+          <span
+            class="grid h-11 w-11 shrink-0 place-items-center rounded-2xl text-white shadow-inset"
+            :class="s.tone"
+          >
+            <Icon :name="s.icon" :size="22" />
+          </span>
+          <div class="min-w-0">
+            <p class="font-display text-base font-bold leading-tight text-ink">
+              {{ i + 1 }}. {{ s.t }}
+            </p>
+            <p class="mt-1 text-sm leading-snug text-ink-soft">{{ s.d }}</p>
+          </div>
+        </li>
+      </ol>
     </div>
 
-    <div class="card mt-4 p-4">
-      <h2 class="font-display text-base font-bold text-ink">The maths</h2>
-      <p class="mt-1 text-sm text-ink-soft">
-        Every card starts worth <strong>{{ SCORE.BASE }}</strong> points. You spend as you go.
+    <div class="card mt-4 p-5">
+      <h2 class="font-display text-lg font-bold text-ink">A worked round</h2>
+      <p class="mt-1.5 text-sm leading-snug text-ink-soft">
+        Rahul writes <strong class="text-ink">“Name a popular superhero”</strong> and answers
+        <strong class="text-ink">Spider-Man</strong>. Eight are playing.
       </p>
-      <ul class="mt-3 space-y-1.5 text-sm font-semibold">
-        <li class="flex justify-between border-b border-surface-sink pb-1.5">
-          <span class="text-ink-soft">Question answered</span><span class="text-coral">−{{ SCORE.QUESTION }}</span>
+
+      <ul class="mt-3 space-y-2 text-sm">
+        <li class="flex items-center gap-2 rounded-2xl bg-grass/10 px-3 py-2">
+          <span class="pill bg-grass text-white">6</span>
+          <span class="flex-1 text-ink-soft"
+            >said <strong class="text-ink">Spider-Man</strong>, Rahul included</span
+          >
+          <strong class="font-display text-grass-deep">+10 each</strong>
         </li>
-        <li class="flex justify-between border-b border-surface-sink pb-1.5">
-          <span class="text-ink-soft">Wrong guess</span><span class="text-coral">−{{ SCORE.WRONG }}</span>
+        <li class="flex items-center gap-2 rounded-2xl bg-sky/10 px-3 py-2">
+          <span class="pill bg-sky text-white">2</span>
+          <span class="flex-1 text-ink-soft">said <strong class="text-ink">Hulk</strong></span>
+          <strong class="font-display text-sky-deep">+2 each</strong>
         </li>
-        <li class="flex justify-between border-b border-surface-sink pb-1.5">
-          <span class="text-ink-soft">Film revealed</span><span class="text-coral">−{{ SCORE.FILM }}</span>
-        </li>
-        <li class="flex justify-between pt-0.5">
-          <span class="text-ink-soft">Solve it, keep the rest</span
-          ><span class="text-grass">min {{ SCORE.FLOOR }}</span>
+        <li class="flex items-center gap-2 rounded-2xl bg-surface px-3 py-2">
+          <span class="pill bg-ink-faint text-white">1</span>
+          <span class="flex-1 text-ink-soft">went it alone</span>
+          <strong class="font-display text-ink-faint">0</strong>
         </li>
       </ul>
-      <p class="mt-3 text-sm text-ink-soft">
-        3 players race for 2 places. 4 or more race for 3. Ranked by points, so the last
-        to finish can still win.
+
+      <p class="mt-3 rounded-2xl bg-surface px-3 py-2 text-xs leading-snug text-ink-soft">
+        Spelling is forgiven: <em>Spider-Man</em>, <em>spiderman</em> and <em>SPIDER MAN</em> are
+        one answer. <em>Spidey</em> is not — it is a different word, and a different group.
       </p>
     </div>
 
-    <div class="mt-auto pb-4 pt-6 safe-b">
-      <PopButton tone="grass" size="lg" block @click="room.go('home')">Got it</PopButton>
-    </div>
+    <PopButton tone="white" size="lg" block class="mt-4" @click="room.go('home')">
+      <Icon name="check" :size="20" /> Got it
+    </PopButton>
   </div>
 </template>

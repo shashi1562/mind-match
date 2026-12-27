@@ -1,264 +1,257 @@
 import { defineStore } from 'pinia'
-import { DECKS } from '../data/decks.js'
-import {
-  MIN_PLAYERS,
-  MAX_PLAYERS,
-  buildSchedule,
-  dealCards,
-  liveScore,
-  makePlayer,
-  scoreTurn,
-  standings,
-  winners,
-} from '../lib/game.js'
+import { MAX_PLAYERS, MIN_PLAYERS, makePlayer, shuffle, standings, winners } from '../lib/game.js'
+import { DEFAULT_ROUNDS, ROUND_CHOICES } from '../lib/online.js'
+import { MAX_ANSWER, MAX_QUESTION, creatorFor, groupAnswers, isAnswered, scoreRound } from '../lib/match.js'
+import { PROMPTS } from '../data/prompts.js'
 import { sfx, setMuted } from '../lib/feedback.js'
 
-const PREFS_KEY = 'who-am-i:prefs:v1'
+const PREFS = 'mind-match:local:v1'
 
-function loadPrefs() {
-  try {
-    const raw = localStorage.getItem(PREFS_KEY)
-    if (!raw) return null
-    const p = JSON.parse(raw)
-    return p && typeof p === 'object' ? p : null
-  } catch {
-    return null
-  }
-}
-
-function freshTurn() {
-  return {
-    card: null,
-    answers: [], // 'yes' | 'no' | 'maybe', in the order the room gave them
-    filmsShown: 0,
-    wrongGuesses: 0,
-    status: 'handoff', // handoff -> live -> over
-    solved: false,
-    gaveUp: false,
-    timedOut: false,
-    remaining: 0,
-    points: 0,
-  }
-}
-
-let ticker = null
-
+/**
+ * Mind Match on one device.
+ *
+ * The whole game is the same as online — one author, everybody answers, 2
+ * points a head for every match — but with one screen between all of you,
+ * the hiding has to be physical. So every answer is preceded by a handoff
+ * card that covers the screen until the right person says they are holding
+ * it. Nobody's answer is ever on screen while somebody else is typing.
+ *
+ * A seat index stands in for a uid, which lets the pure scoring in match.js
+ * do exactly the same work it does online.
+ */
 export const useGameStore = defineStore('game', {
   state: () => ({
-    phase: 'setup', // setup | howto | turn | between | results
+    phase: 'setup', // setup | howto | handoff | write | answer | reveal | results
     names: ['', '', ''],
-    deckId: 'all',
-    rounds: 1,
-    timerSeconds: 90, // 0 = no timer
-    muted: false,
     players: [],
-    schedule: [],
-    cursor: 0,
-    usedNames: [],
-    turn: freshTurn(),
+    rounds: DEFAULT_ROUNDS,
+    roundNo: 1,
+    seat: 0, // whose turn it is to hold the device
+    question: '',
+    answers: {}, // seat index (as a string) to { text }
+    scores: {},
+    questionDraft: '',
+    authorAnswerDraft: '',
+    answerDraft: '',
+    muted: false,
+    error: '',
+    roundChoices: ROUND_CHOICES,
+    maxQuestion: MAX_QUESTION,
+    maxAnswer: MAX_ANSWER,
+    minPlayers: MIN_PLAYERS,
+    maxPlayers: MAX_PLAYERS,
   }),
 
   getters: {
-    deck: (s) => DECKS[s.deckId] ?? DECKS.all,
-    slot: (s) => s.schedule[s.cursor] ?? null,
-    currentPlayer(s) {
-      return this.slot ? s.players[this.slot.player] : null
+    order: (s) => s.players.map((_, i) => String(i)),
+    authorSeat(s) {
+      return Number(creatorFor(this.order, s.roundNo) ?? 0)
     },
-    currentRound() {
-      return this.slot ? this.slot.round : 0
+    authorName(s) {
+      return s.players[this.authorSeat]?.name ?? ''
     },
-    questionCount: (s) => s.turn.answers.length,
-    livePoints: (s) =>
-      liveScore({
-        questions: s.turn.answers.length,
-        wrongGuesses: s.turn.wrongGuesses,
-        filmsShown: s.turn.filmsShown,
-      }),
-    filmsLeft: (s) => (s.turn.card ? s.turn.card.f.length - s.turn.filmsShown : 0),
-    revealedFilms: (s) => (s.turn.card ? s.turn.card.f.slice(0, s.turn.filmsShown) : []),
-    turnNumber: (s) => s.cursor + 1,
-    turnsTotal: (s) => s.schedule.length,
-    isFinalTurn: (s) => s.cursor >= s.schedule.length - 1,
-    leaderboard: (s) => standings(s.players),
-    gameWinners: (s) => winners(s.players),
-    validNames: (s) => s.names.map((n) => n.trim()).filter(Boolean),
-    canStart() {
-      const n = this.validNames
-      const unique = new Set(n.map((x) => x.toLowerCase()))
-      return n.length >= MIN_PLAYERS && n.length <= MAX_PLAYERS && unique.size === n.length
+    /** Whose hands the device should be in right now. */
+    holderName(s) {
+      return s.players[s.seat]?.name ?? ''
+    },
+    isAuthorTurn(s) {
+      return s.seat === this.authorSeat
+    },
+    answeredCount: (s) => Object.values(s.answers).filter((a) => isAnswered(a?.text)).length,
+    /** Seats still to answer, in order, skipping the author who already has. */
+    pending(s) {
+      return this.order.map(Number).filter((i) => !isAnswered(s.answers[String(i)]?.text))
+    },
+    groups(s) {
+      return groupAnswers(s.answers, {
+        order: this.order,
+        creatorUid: String(this.authorSeat),
+      }).map((g) => ({
+        label: g.label,
+        size: g.size,
+        points: (g.size - 1) * 2,
+        withCreator: g.withCreator,
+        names: g.uids.map((i) => s.players[Number(i)]?.name ?? ''),
+      }))
+    },
+    table(s) {
+      return standings(s.players)
+    },
+    winners: (s) => winners(s.players),
+    isLastRound(s) {
+      return s.roundNo >= s.rounds
+    },
+    canStart(s) {
+      const filled = s.names.map((n) => n.trim()).filter(Boolean)
+      return filled.length >= MIN_PLAYERS && new Set(filled).size === filled.length
     },
   },
 
   actions: {
     init() {
-      const p = loadPrefs()
-      if (!p) return
-      if (Array.isArray(p.names) && p.names.length) this.names = p.names.slice(0, MAX_PLAYERS)
-      if (DECKS[p.deckId]) this.deckId = p.deckId
-      if ([1, 2, 3].includes(p.rounds)) this.rounds = p.rounds
-      if ([0, 60, 90, 120].includes(p.timerSeconds)) this.timerSeconds = p.timerSeconds
-      if (typeof p.muted === 'boolean') this.setMute(p.muted)
-    },
-
-    savePrefs() {
       try {
-        localStorage.setItem(
-          PREFS_KEY,
-          JSON.stringify({
-            names: this.names,
-            deckId: this.deckId,
-            rounds: this.rounds,
-            timerSeconds: this.timerSeconds,
-            muted: this.muted,
-          }),
-        )
+        const p = JSON.parse(localStorage.getItem(PREFS) ?? 'null')
+        if (Array.isArray(p?.names) && p.names.length >= MIN_PLAYERS) this.names = p.names
+        if (ROUND_CHOICES.includes(p?.rounds)) this.rounds = p.rounds
+        if (typeof p?.muted === 'boolean') this.setMute(p.muted)
       } catch {
-        /* private mode, full quota — the game still plays fine */
+        /* nothing saved */
       }
     },
 
-    setMute(value) {
-      this.muted = value
-      setMuted(value)
-      this.savePrefs()
+    save() {
+      try {
+        localStorage.setItem(
+          PREFS,
+          JSON.stringify({ names: this.names, rounds: this.rounds, muted: this.muted }),
+        )
+      } catch {
+        /* private mode */
+      }
+    },
+
+    setMute(v) {
+      this.muted = v
+      setMuted(v)
+      this.save()
     },
 
     go(phase) {
       this.phase = phase
     },
 
-    addPlayer() {
-      if (this.names.length < MAX_PLAYERS) this.names.push('')
-    },
-    removePlayer(i) {
-      if (this.names.length > MIN_PLAYERS) this.names.splice(i, 1)
-    },
-
-    startGame() {
-      if (!this.canStart) return
-      this.savePrefs()
-      this.players = this.validNames.map(makePlayer)
-      this.schedule = buildSchedule(this.players.length, this.rounds)
-      this.cursor = 0
-      this.usedNames = []
-      this.beginTurn()
-      this.phase = 'turn'
-    },
-
-    beginTurn() {
-      this.stopTimer()
-      const [card] = dealCards(this.deck.cards, 1, this.usedNames)
-      this.turn = freshTurn()
-      this.turn.card = card
-      this.turn.remaining = this.timerSeconds
-      if (card) this.usedNames.push(card.n)
-    },
-
-    // The player points the screen away; the room taps this.
-    reveal() {
-      if (this.turn.status === 'live' || this.turn.status === 'over') return
-      this.turn.status = 'live'
-      sfx.reveal()
-      this.startTimer()
-    },
-
-    startTimer() {
-      this.stopTimer()
-      if (!this.timerSeconds) return
-      ticker = setInterval(() => {
-        if (this.turn.status !== 'live') return this.stopTimer()
-        this.turn.remaining -= 1
-        if (this.turn.remaining <= 5 && this.turn.remaining > 0) sfx.tick()
-        if (this.turn.remaining <= 0) this.endTurn({ solved: false, timedOut: true })
-      }, 1000)
-    },
-
-    stopTimer() {
-      if (ticker) clearInterval(ticker)
-      ticker = null
-    },
-
-    answer(kind) {
-      if (this.turn.status !== 'live') return
-      this.turn.answers.push(kind)
-      sfx[kind]?.()
-    },
-
-    undoAnswer() {
-      if (this.turn.status !== 'live' || !this.turn.answers.length) return
-      this.turn.answers.pop()
+    addName() {
+      if (this.names.length >= MAX_PLAYERS) return
+      this.names = [...this.names, '']
       sfx.tap()
     },
 
-    revealFilm() {
-      if (this.turn.status !== 'live' || this.filmsLeft <= 0) return
-      this.turn.filmsShown += 1
-      sfx.maybe()
+    removeName(i) {
+      if (this.names.length <= MIN_PLAYERS) return
+      this.names = this.names.filter((_, n) => n !== i)
+      sfx.tap()
     },
 
-    wrongGuess() {
-      if (this.turn.status !== 'live') return
-      this.turn.wrongGuesses += 1
-      sfx.no()
+    setRounds(n) {
+      this.rounds = n
+      this.save()
+      sfx.tap()
     },
 
-    solve() {
-      this.endTurn({ solved: true })
-    },
-    giveUp() {
-      this.endTurn({ solved: false, gaveUp: true })
+    suggestPrompt() {
+      this.questionDraft = shuffle(PROMPTS).find((p) => p !== this.questionDraft) ?? PROMPTS[0]
+      sfx.tap()
     },
 
-    endTurn({ solved, gaveUp = false, timedOut = false }) {
-      if (this.turn.status === 'over') return
-      this.stopTimer()
-      const t = this.turn
-      t.status = 'over'
-      t.solved = solved
-      t.gaveUp = gaveUp
-      t.timedOut = timedOut
-      t.points = scoreTurn({
-        solved,
-        questions: t.answers.length,
-        wrongGuesses: t.wrongGuesses,
-        filmsShown: t.filmsShown,
-      })
-
-      const player = this.currentPlayer
-      if (player) {
-        player.score += t.points
-        player.turns += 1
-        player.questionsAsked += t.answers.length
-        if (solved) player.solved += 1
-      }
-
-      solved ? sfx.solved() : sfx.failed()
-      this.phase = 'between'
+    flash(message) {
+      this.error = message
+      sfx.failed()
+      setTimeout(() => (this.error = ''), 4000)
     },
 
-    nextTurn() {
-      if (this.isFinalTurn) {
-        this.phase = 'results'
+    start() {
+      const names = this.names.map((n) => n.trim()).filter(Boolean)
+      if (names.length < MIN_PLAYERS) {
+        this.flash(`You need at least ${MIN_PLAYERS} players.`)
         return
       }
-      this.cursor += 1
-      this.beginTurn()
-      this.phase = 'turn'
+      if (new Set(names).size !== names.length) {
+        this.flash('Two players have the same name.')
+        return
+      }
+      this.save()
+      this.players = names.map(makePlayer)
+      this.roundNo = 1
+      this.openRound()
+    },
+
+    /** Open a round: the author is handed the device first. */
+    openRound() {
+      this.question = ''
+      this.answers = {}
+      this.scores = {}
+      this.questionDraft = ''
+      this.authorAnswerDraft = ''
+      this.answerDraft = ''
+      this.seat = this.authorSeat
+      this.phase = 'handoff'
+    },
+
+    /** The person named on the handoff card says they are holding the device. */
+    takeDevice() {
+      this.phase = this.isAuthorTurn && !this.question ? 'write' : 'answer'
+      this.answerDraft = ''
+      sfx.tap()
+    },
+
+    submitQuestion() {
+      const q = this.questionDraft.trim()
+      const a = this.authorAnswerDraft.trim()
+      if (!q) return this.flash('Type a question for the room.')
+      if (!isAnswered(a)) return this.flash('Type your own answer to it.')
+
+      this.question = q.slice(0, MAX_QUESTION)
+      // The author's answer is an answer like any other, and scores the same.
+      this.answers = { [String(this.authorSeat)]: { text: a.slice(0, MAX_ANSWER), at: Date.now() } }
+      this.questionDraft = ''
+      this.authorAnswerDraft = ''
+      sfx.reveal()
+      this.passOn()
+    },
+
+    submitAnswer() {
+      const a = this.answerDraft.trim()
+      if (!isAnswered(a)) return this.flash('Type an answer first.')
+      this.answers = {
+        ...this.answers,
+        [String(this.seat)]: { text: a.slice(0, MAX_ANSWER), at: Date.now() },
+      }
+      this.answerDraft = ''
+      sfx.yes()
+      this.passOn()
+    },
+
+    /** Hand on to the next person who owes an answer, or settle the round. */
+    passOn() {
+      const next = this.pending[0]
+      if (next === undefined) return this.settle()
+      this.seat = next
+      this.phase = 'handoff'
+    },
+
+    settle() {
+      this.scores = scoreRound(this.answers, {
+        order: this.order,
+        creatorUid: String(this.authorSeat),
+      })
+      this.players = this.players.map((p, i) => ({ ...p, score: p.score + (this.scores[String(i)] ?? 0) }))
+      this.phase = 'reveal'
+      sfx.solved()
+    },
+
+    next() {
+      if (this.isLastRound) {
+        this.phase = 'results'
+        sfx.solved()
+        return
+      }
+      this.roundNo += 1
+      this.openRound()
     },
 
     playAgain() {
-      // Same people, same settings, fresh identities.
-      this.players = this.players.map((p) => makePlayer(p.name))
-      this.schedule = buildSchedule(this.players.length, this.rounds)
-      this.cursor = 0
-      this.usedNames = []
-      this.beginTurn()
-      this.phase = 'turn'
+      this.players = this.players.map((p) => ({ ...p, score: 0 }))
+      this.roundNo = 1
+      this.openRound()
     },
 
     quitToHome() {
-      this.stopTimer()
       this.phase = 'setup'
+      this.players = []
+      this.answers = {}
+      this.scores = {}
+      this.question = ''
+      this.roundNo = 1
     },
   },
 })

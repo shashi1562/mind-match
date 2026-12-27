@@ -1,5 +1,3 @@
-import { podiumRank } from './online.js'
-
 // No I, O, 0 or 1 — people read these codes aloud across a room.
 export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 export const CODE_LENGTH = 6
@@ -36,54 +34,6 @@ export function seatOrder(players = {}) {
     .map(([uid, p]) => ({ uid, joinedAt: p?.joinedAt ?? 0 }))
     .sort((a, b) => a.joinedAt - b.joinedAt || (a.uid < b.uid ? -1 : 1))
     .map((p) => p.uid)
-}
-
-/**
- * How many players are allowed to finish before the game is called.
- *
- * Up to 4 players, everybody but one gets there; from 5 up, everybody but
- * two. The game therefore ends when only the last one or two are still
- * guessing, rather than at a fixed podium: with 8 players that is 6
- * finishers, not 3.
- */
-export function maxFinishers(playerCount) {
-  return playerCount <= 4 ? playerCount - 1 : playerCount - 2
-}
-
-/**
- * The next player still guessing, starting after `fromSeat`. Solved players
- * are skipped. Returns null when nobody is left to take a turn.
- */
-export function nextSeat(order, progress = {}, fromSeat = -1) {
-  const n = order.length
-  for (let step = 1; step <= n; step++) {
-    const seat = (fromSeat + step + n) % n
-    if (!progress[order[seat]]?.solved) return seat
-  }
-  return null
-}
-
-/**
- * Whoever sits to the active player's left answers, rotating with the turn so
- * no single person carries the game. Solved players keep answering — they just
- * stop taking turns — which is what keeps a 3-player game viable after the
- * first person finishes.
- */
-export function answererSeat(order, activeSeat) {
-  if (order.length < 2) return null
-  return (activeSeat + 1) % order.length
-}
-
-/** Over once enough players have finished, or nobody is left guessing. */
-export function isGameOver(order, progress = {}) {
-  const solved = order.filter((uid) => progress[uid]?.solved).length
-  if (solved >= maxFinishers(order.length)) return true
-  return order.every((uid) => progress[uid]?.solved)
-}
-
-/** Finished players, best game first. Points, then fewest turns, then seat. */
-export function podium(order, progress = {}, players = {}) {
-  return podiumRank(order, progress, players)
 }
 
 /** How long a host may be gone before somebody else takes over. */

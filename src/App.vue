@@ -8,31 +8,35 @@ import HowToOnline from './views/online/HowToOnline.vue'
 import LobbyView from './views/online/LobbyView.vue'
 import GameView from './views/online/GameView.vue'
 import GameOverView from './views/online/GameOverView.vue'
-import BetweenRounds from './views/online/BetweenRounds.vue'
-import ChooseIdentity from './views/online/ChooseIdentity.vue'
 import SetupLocal from './views/local/SetupLocal.vue'
 import HowToLocal from './views/local/HowToLocal.vue'
-import TurnLocal from './views/local/TurnLocal.vue'
-import BetweenLocal from './views/local/BetweenLocal.vue'
+import HandoffLocal from './views/local/HandoffLocal.vue'
+import WriteLocal from './views/local/WriteLocal.vue'
+import AnswerLocal from './views/local/AnswerLocal.vue'
+import RevealLocal from './views/local/RevealLocal.vue'
 import ResultsLocal from './views/local/ResultsLocal.vue'
 
 const room = useRoomStore()
 const game = useGameStore()
 
+// write, answer and reveal are three panels of one screen, so they share a
+// view — the round header and tab bar stay put as the round moves on.
 const onlineViews = {
   home: HomeOnline,
   howto: HowToOnline,
   lobby: LobbyView,
-  choosing: ChooseIdentity,
-  game: GameView,
-  between: BetweenRounds,
+  write: GameView,
+  answer: GameView,
+  reveal: GameView,
   over: GameOverView,
 }
 const localViews = {
   setup: SetupLocal,
   howto: HowToLocal,
-  turn: TurnLocal,
-  between: BetweenLocal,
+  handoff: HandoffLocal,
+  write: WriteLocal,
+  answer: AnswerLocal,
+  reveal: RevealLocal,
   results: ResultsLocal,
 }
 
@@ -40,9 +44,14 @@ const isLocal = computed(() => room.mode === 'local')
 const current = computed(() =>
   isLocal.value ? (localViews[game.phase] ?? SetupLocal) : (onlineViews[room.phase] ?? HomeOnline),
 )
-const viewKey = computed(() => (isLocal.value ? `local-${game.phase}` : room.phase))
-const inRoom = computed(() =>
-  !isLocal.value && ['lobby', 'choosing', 'game', 'between', 'over'].includes(room.phase),
+// The three in-round phases share a view, so they share a key: re-keying
+// would re-mount the whole screen and throw away a half-typed answer.
+const viewKey = computed(() => {
+  if (isLocal.value) return `local-${game.phase}`
+  return ['write', 'answer', 'reveal'].includes(room.phase) ? 'game' : room.phase
+})
+const inRoom = computed(
+  () => !isLocal.value && ['lobby', 'write', 'answer', 'reveal', 'over'].includes(room.phase),
 )
 const inLocalGame = computed(() => isLocal.value && game.phase !== 'setup')
 
@@ -52,7 +61,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   room.teardown()
-  game.stopTimer()
+  /* the local game has no timer to stop */
 })
 </script>
 
@@ -79,7 +88,7 @@ onBeforeUnmount(() => {
       </span>
 
       <span v-if="inLocalGame" class="pill bg-white/20 text-white">
-        Turn {{ game.turnNumber }} / {{ game.turnsTotal }}
+        Round {{ game.roundNo }} / {{ game.rounds }}
       </span>
       <div v-if="inRoom" class="flex min-w-0 flex-1 items-center justify-center gap-2">
         <span class="pill bg-white/20 text-white">

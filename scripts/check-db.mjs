@@ -6,8 +6,8 @@
  *
  * It signs in anonymously exactly like the game does, then exercises every
  * path the game writes, including the one rule the whole design rests on:
- * you must NOT be able to read your own secret while the room is live, and
- * you MUST be able to once it is done.
+ * you must NOT be able to read somebody else's answer while the round is
+ * open, and you MUST be able to once the round has been called.
  */
 import { initializeApp } from 'firebase/app'
 import { getAuth, signInAnonymously } from 'firebase/auth'
@@ -43,24 +43,38 @@ try {
 
 const room = `${ROOMS}/${code}`
 const at = (p) => dbRef(db, `${room}/${p}`)
+const OTHER = 'someone-else'
 
 try {
-  await set(at('meta'), { status: 'playing', hostId: uid, createdAt: Date.now() })
-  await set(at(`players/${uid}`), { name: 'check', joinedAt: Date.now() })
-  await set(at(`progress/${uid}`), { turns: 0, score: 0, solved: false })
-  await set(at('turn'), { seat: 0, pending: null })
-  await set(at(`secrets/${uid}`), { actor: 'Test Actor', films: ['A', 'B'] })
-  await set(at('secrets/someone-else'), { actor: 'Other Actor', films: ['C'] })
-  ok(`write ${room}/{meta,players,progress,turn,secrets}`)
+  await set(at('meta'), {
+    status: 'answering',
+    hostId: uid,
+    settings: { rounds: 5, answerSeconds: 0 },
+    roundNo: 1,
+    createdAt: Date.now(),
+  })
+  await set(at(`players/${uid}`), { name: 'check', joinedAt: Date.now(), online: true })
+  await set(at('round'), {
+    creatorUid: uid,
+    question: 'Name a check.',
+    openedAt: Date.now(),
+    deadline: null,
+    answered: { [uid]: true, [OTHER]: true },
+  })
+  await set(at(`answers/${uid}`), { text: 'mine', at: Date.now() })
+  await set(at(`answers/${OTHER}`), { text: 'theirs', at: Date.now() })
+  ok(`write ${room}/{meta,players,round,answers}`)
 } catch (e) {
   bad(`write ${room}`, e)
-  console.error('\n  The whoamiRooms rules are probably not published yet. From this repo:')
+  console.error('\n  The mindmatchRooms rules are probably not published yet. From this repo:')
+  console.error('    npm run rules:publish')
+  console.error('  or by hand:')
   console.error('    npx firebase-tools login')
   console.error('    npx firebase-tools deploy --only database --project guessmynum\n')
   process.exit(1)
 }
 
-for (const path of ['meta', 'players', 'progress', 'turn']) {
+for (const path of ['meta', 'players', 'round', 'history', 'chat']) {
   try {
     await get(at(path))
     ok(`read ${path}`)
@@ -69,31 +83,50 @@ for (const path of ['meta', 'players', 'progress', 'turn']) {
   }
 }
 
-// Somebody else's card must be readable — that is the whole game.
+// The public flags must be readable: they are how the room knows everybody
+// is in without anyone seeing what was typed.
 try {
-  const snap = await get(at('secrets/someone-else'))
-  snap.exists() ? ok("read another player's secret") : bad("another player's secret came back empty")
+  const snap = await get(at('round/answered'))
+  snap.exists() ? ok('read the answered flags') : bad('answered flags came back empty')
 } catch (e) {
-  bad("read another player's secret", e)
+  bad('read the answered flags', e)
 }
 
-// Your own must NOT be, while the room is live.
+// Your own answer is always yours to read.
 try {
-  await get(at(`secrets/${uid}`))
-  bad(`read OWN secret while playing - the privacy rule is NOT in force`)
+  const snap = await get(at(`answers/${uid}`))
+  snap.exists() ? ok('read own answer while the round is open') : bad('own answer came back empty')
+} catch (e) {
+  bad('read own answer while the round is open', e)
+}
+
+// Somebody else's must NOT be, while the round is open. This is the game.
+try {
+  await get(at(`answers/${OTHER}`))
+  bad("read ANOTHER player's answer mid-round - the privacy rule is NOT in force")
 } catch {
-  ok('own secret is denied while the room is live')
+  ok("another player's answer is denied while the round is open")
 }
 
-// ...and must be once it is done.
+// ...and must be once the round has been called, or nothing can be scored.
 try {
-  await set(at('meta/status'), 'done')
-  const snap = await get(at(`secrets/${uid}`))
+  await set(at('meta/status'), 'reveal')
+  const snap = await get(at(`answers/${OTHER}`))
   snap.exists()
-    ? ok('own secret is released once the room is done')
-    : bad('own secret still hidden after the room finished')
+    ? ok("another player's answer is released at the reveal")
+    : bad("another player's answer still hidden at the reveal")
 } catch (e) {
-  bad('own secret after the room is done', e)
+  bad("another player's answer at the reveal", e)
+}
+
+// And the whole answers node, which is what the host reads to score.
+try {
+  const snap = await get(at('answers'))
+  Object.keys(snap.val() ?? {}).length === 2
+    ? ok('read every answer at the reveal')
+    : bad('could not read the full answer set at the reveal')
+} catch (e) {
+  bad('read every answer at the reveal', e)
 }
 
 try {

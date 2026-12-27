@@ -1,218 +1,160 @@
-# Who Am I? — complete rules
+# Mind Match — complete rules
 
-A deduction party game for **3–8 players**.
+A party game for **3–8 players**. You do not score for being right. You score
+for thinking the same thing as everybody else.
 
 Two ways to play, and the rules below are the same for both:
 
 - **Online** — everyone on their own phone, joined by a room code.
-- **Pass &amp; play** — one phone, handed around the table. No internet needed
-  once the page has loaded. On the home screen: *"No signal? Pass &amp; play on
+- **Pass & play** — one phone, handed around the table. No internet needed
+  once the page has loaded. On the home screen: *"No signal? Pass & play on
   one phone"*.
-Every player is dealt a **Telugu actor**. Everyone can see your card except you.
-Work out who you are by asking the room yes-or-no questions.
 
 ---
 
 ## 1. Setting up
 
 The player who creates the room is the **host**, and only the host can change
-the settings, deal the cards, or remove somebody from the room.
+the settings, start the game, or remove somebody from the room.
 
 1. One player taps **Create a room** and gets a **six-character code**
    (letters and numbers; `I`, `O`, `0` and `1` are never used, so nothing is
    misread when it is called across a room).
 2. Everyone else enters that code and their name.
-3. The **host** chooses the packs, the **number of rounds** and the
-   **turn timer**, then taps **Choose identities**.
+3. The host chooses the **number of rounds** (3, 5, 8 or 10) and how long
+   players get to answer (off, 30s, 45s, 60s or 90s), then taps **Start**.
 
-A **round is one pass of the table**. When the rounds run out the game ends,
-even if nobody has finished — so a game always has an end.
-
-If the host removes a player mid-game, that player's card and score go with
-them. If they were on turn, or owed somebody an answer, the game moves on
-rather than waiting on a player who is no longer there. Drop below three
-players and the game ends.
-
-| Pack | Actors | Who is in it |
-| --- | --- | --- |
-| **Star Power** | 45 | The names everyone at the table already knows |
-| **Deep Cuts** | 55 | Character actors, comedians, veterans, newer faces |
-| **Full House** | 100 | Both packs together |
-
-Packs are multi-select; at least one must stay on. Each actor carries **2–4
-films** (315 credits in total). No identity is dealt twice in one game.
+Seats are fixed in the order people joined, and the question passes down that
+order. Ten rounds with four players means the rotation comes back round, and
+the first two players ask twice.
 
 ---
 
-## 1a. Choosing for each other
+## 2. A round, start to finish
 
-Before every round, **you name the identity for the player on your left**, and
-the player on your right names yours. Type any Telugu actor, actress or film
-title — or tap **Pick one for me** and take a random one.
+### Step one — one player writes
 
-A name from the packs brings its films with it, so there are clues to buy.
-Anything else — a film title, a character, somebody not in our decks — simply
-has none.
+Each round has one **author**, and it is a different player every round.
 
-You never see what was chosen for you. It is not hidden in the app: the choice
-is written straight to the one place its owner cannot read, so it never passes
-through your device at all.
+The author writes:
 
-Anyone who has not decided when the host starts gets a random one, so a round
-is never held up.
+- **a question**, and
+- **their own answer to it**, at the same time.
 
-## 2. Your card
+Both are committed together, and that is deliberate. An author who could see
+the room's answers before fixing their own would win every round. Nobody —
+not even the author — sees anybody else's answer until the reveal.
 
-- You are dealt **one actor**. Everyone else's phone shows it. Yours does not.
-- This is **not just hidden in the interface** — your card is never sent to
-  your device at all while the game is running. The database rule is
-  `secrets/<you>` is readable by everyone *except* you.
-- Your card is released to you **only when the game ends**, so you always find
-  out who you were.
+If nothing comes to mind, **Give me one** offers a prompt.
 
----
+### Step two — everybody answers
 
-## 3. Taking a turn
+The question goes up on every panel at once. Everyone else types an answer and
+locks it in. You cannot change it once it is in, and you cannot see what
+anybody else has put.
 
-Players take turns in the order they joined. On your turn you do
-**exactly one** of three things, then the turn passes on.
+The screen shows **how many** have answered and **who** is still thinking —
+never *what* anybody said.
 
-If the host set a **turn timer**, you have that long to act. Run out and your
-turn simply passes — **it costs you nothing**, it is not a punishment for
-thinking.
+The round ends when the last answer lands. If the host set a timer, it also
+ends when the clock runs out, and anybody who did not answer scores zero. The
+host can also **call time** on a straggler.
 
-| Action | What it does | Cost |
-| --- | --- | --- |
-| **Ask a question** | Put a yes/no question to the room | **−1** |
-| **Make a guess** | Name the actor you think you are | **−2** if wrong |
-| **Reveal a film** | Show the room one of your own films | **−3** |
+### Step three — the reveal
 
-**Choosing to guess means you do not also ask a question that turn.** That is
-the whole tension of the game: information costs tempo.
-
-A wrong guess costs you the turn and 2 points. There is no limit on wrong
-guesses other than what they cost you.
+Every answer is shown, gathered into groups of people who said the same thing,
+biggest group first. The author's answer is marked with a ★.
 
 ---
 
-## 4. Who answers
+## 3. Scoring
 
-**One person answers, and only one:** the player sitting to the asker's
-**left**. It rotates with the turn, so no single person carries the game and
-nobody can quietly skew it.
+One rule, and it applies to everybody including the author:
 
-- They see the asker's card on their own screen, right above the buttons.
-- They answer **Yes** or **No**. That is recorded in the public history.
-- If the question genuinely cannot be answered yes or no — *"Am I famous?"* —
-  they tap **Can't answer that**. The question is **voided**: it leaves no
-  trace in the history, costs the asker nothing, and they keep their turn.
+> **You score 2 points for every *other* player who gave the same answer as you.**
 
-That last rule is what keeps every recorded answer strictly binary without
-ever forcing anyone to lie.
-
-**Players who have already solved their card keep answering.** They stop
-taking turns, but they stay in the answering rotation — otherwise a
-three-player game would collapse the moment one person finished.
-
----
-
-## 5. Scoring
-
-Every card starts worth **15 points**. You spend them as you go:
-
-```
-15  −  (1 × questions answered)
-    −  (2 × wrong guesses)
-    −  (3 × films revealed)
-```
-
-- Solve it and you **keep whatever is left**, never less than **3**.
-- Never solve it and you score **0**.
-
-The score you would bank right now is shown on your turn as **"worth N"**.
+So a group of *n* people pays **2 × (n − 1)** points to each person in it. An
+answer nobody else gave is worth nothing. You are never scored against the
+author; you are scored against the room.
 
 ### Worked example
 
-You ask four questions, reveal one film, guess wrong once, then get it:
+Rahul writes *"Name a popular superhero"* and answers **Spider-Man**. Eight are
+playing, Rahul included.
 
-```
-15 − 4 − 3 − 2  =  6 points
-```
+| Answer | Who | Each scores |
+| --- | --- | --- |
+| Spider-Man ★ | Rahul and 5 others — **6 people** | **+10** |
+| Hulk | 2 people | **+2** |
+| Batman | 1 person | **0** |
 
-Someone who guesses right after two questions and nothing else banks **13**.
+Rahul matched five people, so he scores 5 × 2 = **10**. So does everybody else
+in that group — they each matched five people too (the four others plus
+Rahul). The Hulk pair matched one person each, so **2** apiece. The lone
+Batman matched nobody: **0**.
 
----
+### What counts as the same answer
 
-## 6. Winning
+Case, spacing and punctuation are ignored, and a leading *the*, *a* or *an* is
+dropped. All of these are one answer:
 
-The game ends when only the **last one or two players** are still guessing.
+> Spider-Man · spiderman · SPIDER MAN · spider_man · The Spider Man
 
-| Players | Who gets to finish |
-| --- | --- |
-| 3–4 | everyone but one (**n − 1**) |
-| 5–8 | everyone but two (**n − 2**) |
+Spelling itself is left alone. **Spidey** is a different answer from
+**Spider-Man**, and **spidermen** is different again — guessing at what
+somebody meant is how you end up merging two answers the table meant to keep
+apart.
 
-So with 6 players, four finish; with 8, six do.
-
-- When you solve your card you are **out of the running order** but still
-  answer for everyone else.
-- The game ends the moment that many have finished — or if everybody solves,
-  or the host's round limit runs out.
-- **Places are ranked by points, not by who finished first.** Someone who
-  solved third with a clean game can still take first.
-- Ties break on **fewer turns used**, then on seat order.
-- At the end, **every identity is revealed**, including yours — so the players
-  who ran out of road still find out who they were.
+A blank answer joins no group. Two people who both failed to answer have not
+matched each other.
 
 ---
 
-## 7. The public history
+## 4. Winning
 
-Every question and its answer, every film revealed, and every guess right or
-wrong is visible to everyone, newest first.
-
-It is safe to show. Knowing that *Rahul* is a comedian tells you nothing about
-*your own* card. The one real effect: because no actor is dealt twice, each
-revealed identity removes a candidate for everyone still playing — which
-quietly gives later finishers a slightly smaller pool to work from.
+Scores carry across every round. When the rounds run out, most points wins.
+Everyone tied at the top wins together. If nobody ever matched anybody, the
+game ends with no winner at all.
 
 ---
 
-## 8. House rules
+## 5. Writing a good question
 
-The app cannot enforce these. The room does.
+The whole game lives in the question. A good one has **many defensible answers
+and one obvious one**:
 
-- **Answer honestly.** You can see the card; the asker cannot.
-- **Yes or no only.** If it is not answerable, bounce it — don't guess on
-  their behalf.
-- **No hinting with your voice.** A long pause is a hint. So is a laugh.
-- **Don't say the films out loud.** Revealing one is a move the asker pays for.
-- **Never show someone their own screen**, even as a joke.
-- If somebody blurts an identity out, that player forfeits their next turn.
+- *"Name a planet"* is dead — the room splits eight ways and nobody scores.
+- *"Name a planet with rings"* is alive — most say Saturn, and the few who say
+  Uranus find each other.
 
----
-
-## 9. Good questions to open with
-
-Broad questions cost the same as narrow ones, so cut the field in half first:
-
-- *Am I a man?*
-- *Am I still acting today?*
-- *Am I mainly a hero, rather than a comedian or a villain?*
-- *Did I start before 2000?*
-- *Have I been in a Rajamouli film?*
-- *Is my family already in the film industry?*
-
-Asking *"Am I Mahesh Babu?"* is a **guess**, not a question — and it is priced
-like one.
+As the author you want the obvious answer, because you score off the size of
+your own group. As an answerer you want the obvious answer too. That is the
+tension: everybody is trying to be unoriginal on purpose.
 
 ---
 
-## 10. Current limitation
+## 6. If somebody leaves
 
-Online rooms need the `whoamiRooms` database rules published for the
-`guessmynum` Firebase project. Until then, **Create a room** reports that
-online play is not switched on and offers a **demo** that fills the room with
-bots on your own device. The rules of play are identical in demo mode, except
-that a free-text question you type gets a coin-flip answer — the demo cannot
-read your mind, only the deck.
+The host can remove a player, and a player who closes the tab drops out. Their
+answer and their points go with them.
+
+- If the **author** goes mid-round, the round is re-opened and the question
+  passes to the next seat.
+- If the **last person you were waiting on** goes, the round scores itself
+  immediately.
+- If fewer than three players are left, the game ends there.
+
+If the **host** disconnects, the earliest-joined player still connected takes
+over after about fifteen seconds, so a room is never stranded.
+
+---
+
+## 7. Pass & play
+
+Same game, one phone. Because there is only one screen, the hiding has to be
+physical: a **handoff card** covers everything between every player, and you
+tap through only when the person it names is holding the phone. Nobody's
+answer is ever on screen while somebody else is typing.
+
+The order is: the author writes, then each other player answers in turn, then
+everybody looks at the reveal together.

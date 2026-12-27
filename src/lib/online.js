@@ -1,50 +1,34 @@
-import { liveScore, scoreTurn } from './game.js'
-
 /**
- * The online room reducer.
+ * The Mind Match room reducer.
  *
- * One action per turn — Ask, Guess or Show a film — exactly as the agreed
- * flow has it: choosing to guess means you do not also get a question.
+ * A round has three beats:
+ *
+ *   writing    one player — the author, rotating by seat — types a question
+ *              and their own answer to it. Nobody else sees either yet.
+ *   answering  the question goes up on every panel. Everyone else types an
+ *              answer, blind. The author's answer is already in, and counts
+ *              as a normal answer when the groups are worked out.
+ *   reveal     answers are grouped, points are paid, totals move.
  *
  * Every function here is pure: it takes a room snapshot and returns the next
- * one. That is what lets the Firebase adapter run it inside a transaction, so
- * two players tapping at the same instant can never both consume a turn.
+ * one, so the Firebase adapter can run it inside a transaction and two
+ * players submitting at the same instant cannot corrupt a round.
  */
+import {
+  cleanAnswer,
+  cleanQuestion,
+  creatorFor,
+  everyoneAnswered,
+  isAnswered,
+  groupAnswers,
+  scoreRound,
+} from './match.js'
 
-export const ACTIONS = ['ask', 'guess', 'film', 'pass']
-export const DEFAULT_ROUNDS = 4
-
-// A round cannot run for ever if nobody ever solves theirs, so the table is
-// allowed this many complete passes before the round is called.
-export const MAX_PASSES = 10
-export const ANSWERS = ['yes', 'no']
-
-function blankProgress() {
-  return { turns: 0, questions: 0, wrongGuesses: 0, filmsShown: 0, solved: false, score: 0 }
-}
-
-export function progressFor(progress = {}, uid) {
-  return { ...blankProgress(), ...(progress[uid] ?? {}) }
-}
-
-/** What this player's turn is worth if they name it correctly right now. */
-export function worthNow(progress, uid) {
-  const p = progressFor(progress, uid)
-  return liveScore({
-    questions: p.questions,
-    wrongGuesses: p.wrongGuesses,
-    filmsShown: p.filmsShown,
-  })
-}
-
-/** Finished players, best game first: points, then fewest turns, then seat. */
-export function podiumRank(order, progress = {}, players = {}) {
-  return order
-    .map((uid, seat) => ({ uid, seat, name: players[uid]?.name ?? '', ...progressFor(progress, uid) }))
-    .filter((p) => p.solved)
-    .sort((a, b) => b.score - a.score || a.turns - b.turns || a.seat - b.seat)
-    .map((p, i) => ({ ...p, place: i + 1 }))
-}
+export const DEFAULT_ROUNDS = 5
+export const ROUND_CHOICES = [3, 5, 8, 10]
+export const ANSWER_SECONDS = [0, 30, 45, 60, 90]
+export const MIN_PLAYERS = 3
+export const MAX_PLAYERS = 8
 
 export class RoomError extends Error {
   constructor(code, message) {
@@ -53,387 +37,230 @@ export class RoomError extends Error {
   }
 }
 
-/**
- * Validate an action against the room as it stands. Returns nothing; throws a
- * RoomError the UI can show. Checked here rather than in the adapter so the
- * same rules apply to a replay, a test and a live tap.
- */
-export function assertCanAct(room, action) {
-  if (!room || room.status !== 'playing') throw new RoomError('not-playing', 'The game is not running.')
-  if (room.turn?.pending && action.type !== 'ask') {
-    throw new RoomError('awaiting-answer', 'Wait for your question to be answered.')
-  }
-  const order = room.order ?? []
-  const activeUid = order[room.turn?.seat ?? -1]
-  if (!activeUid) throw new RoomError('no-turn', 'Nobody is on turn.')
-  // The host can skip somebody who has stalled; nobody else acts for another.
-  const hostSkipping = action.type === 'pass' && action.by === room.hostId
-  if (action.by !== activeUid && !hostSkipping) {
-    throw new RoomError('not-your-turn', 'It is not your turn.')
-  }
-  if (!ACTIONS.includes(action.type)) throw new RoomError('bad-action', 'Unknown action.')
+/** When answers are due, or null when the host has the timer switched off. */
+export function deadlineFrom(room, now = Date.now()) {
+  const secs = room?.settings?.answerSeconds ?? 0
+  return secs > 0 ? (now || Date.now()) + secs * 1000 : null
+}
 
-  if (action.type === 'ask') {
-    if (!String(action.question ?? '').trim()) {
-      throw new RoomError('empty-question', 'Type the question you asked.')
-    }
-    if (!ANSWERS.includes(action.answer)) {
-      throw new RoomError('bad-answer', 'The answer must be yes or no.')
-    }
-  }
-  if (action.type === 'pass') return // a timed-out turn is always allowed
-  if (action.type === 'film') {
-    const secret = room.secrets?.[activeUid]
-    const shown = progressFor(room.progress, activeUid).filmsShown
-    if (!secret || shown >= (secret.films?.length ?? 0)) {
-      throw new RoomError('no-films', 'No films left to reveal.')
-    }
-  }
+/** Have the answers run out of time? */
+export function isRoundExpired(room, now = Date.now()) {
+  const d = room?.round?.deadline
+  return Boolean(d) && now > d && room?.status === 'answering'
+}
+
+export function blankRound(creatorUid) {
+  return { creatorUid: creatorUid ?? null, question: '', answers: {}, openedAt: 0, deadline: null }
+}
+
+/** Who is writing right now. */
+export function authorUid(room) {
+  return room?.round?.creatorUid ?? creatorFor(room?.order ?? [], room?.roundNo ?? 1)
+}
+
+export function isAuthor(room, uid) {
+  return Boolean(uid) && authorUid(room) === uid
+}
+
+/** My answer this round, if I have given one. */
+export function myAnswer(room, uid) {
+  return room?.round?.answers?.[uid]?.text ?? ''
+}
+
+export function hasAnswered(room, uid) {
+  return isAnswered(myAnswer(room, uid))
 }
 
 /**
- * Apply one action and hand the turn on. `deps` supplies the seating helpers so
- * this module and room.js do not import each other in a cycle.
+ * Open a round. The author is worked out from the seat rotation, so round 1
+ * is the first player, round 2 the second, and a table of 8 playing 10 rounds
+ * simply comes back round to the start.
  */
-export function applyAction(room, action, deps) {
-  assertCanAct(room, action)
-
-  const { nextSeat, isGameOver } = deps
-  const order = room.order ?? []
-  const seat = room.turn.seat
-  // A host-initiated skip still belongs to the player whose turn was skipped.
-  const uid = order[seat]
-  const p = progressFor(room.progress, uid)
-
-  // A pass is not a turn you spent; it is a turn you never got to use.
-  if (action.type !== 'pass') p.turns += 1
-
-  const entry = {
-    seat,
-    uid,
-    name: room.players?.[uid]?.name ?? '',
-    type: action.type,
-    at: action.at ?? 0,
+export function openRound(room, { roundNo = 1, at = 0 } = {}) {
+  const order = room?.order ?? []
+  if (order.length < MIN_PLAYERS) {
+    throw new RoomError('too-few', `You need at least ${MIN_PLAYERS} players.`)
   }
-
-  if (action.type === 'ask') {
-    p.questions += 1
-    entry.question = String(action.question).trim().slice(0, 140)
-    entry.answer = action.answer
+  return {
+    ...room,
+    status: 'writing',
+    roundNo,
+    totals: room?.totals ?? {},
+    scores: {},
+    round: { ...blankRound(creatorFor(order, roundNo)), openedAt: at },
   }
+}
 
-  if (action.type === 'film') {
-    const film = room.secrets[uid].films[p.filmsShown]
-    p.filmsShown += 1
-    entry.film = film
-  }
+/** Opening the game is just opening round one with the totals cleared. */
+export function startRoom(room, { at = 0 } = {}) {
+  return openRound({ ...room, totals: {}, history: [] }, { roundNo: 1, at })
+}
 
-  if (action.type === 'guess') {
-    entry.guess = String(action.guess ?? '').trim().slice(0, 60)
-    entry.correct = Boolean(action.correct)
-    if (action.correct) {
-      p.solved = true
-      p.score = scoreTurn({
-        solved: true,
-        questions: p.questions,
-        wrongGuesses: p.wrongGuesses,
-        filmsShown: p.filmsShown,
-      })
-      entry.actor = room.secrets[uid].actor
-    } else {
-      p.wrongGuesses += 1
-    }
-  }
+/**
+ * The author commits a question and their answer together, in one write. They
+ * are committed together on purpose: an author who could see the room's
+ * answers before fixing their own would win every round.
+ */
+export function submitQuestion(room, { by, question, answer, at = 0 }) {
+  if (room?.status !== 'writing') throw new RoomError('not-writing', 'The question is already out.')
+  if (!isAuthor(room, by)) throw new RoomError('not-author', 'Someone else is writing this round.')
 
-  const progress = { ...room.progress, [uid]: p }
-
-  const seatNext = nextSeat(order, progress, seat) ?? seat
-  // One pass of the table; only a safety net so a round nobody solves still
-  // ends. The seat coming back to or behind where we were means a full circle.
-  const passNow = room.turn?.pass ?? 1
-  const passNext = seatNext <= seat ? passNow + 1 : passNow
-
-  const roundOver = isGameOver(order, progress) || passNext > MAX_PASSES
-  const roundNo = room.roundNo ?? 1
-  const lastRound = roundNo >= (room.settings?.rounds ?? DEFAULT_ROUNDS)
-
-  // A finished round pauses the match; only the final one finishes it.
-  const status = roundOver ? (lastRound ? 'done' : 'between') : 'playing'
+  const q = cleanQuestion(question)
+  const a = cleanAnswer(answer)
+  if (!q) throw new RoomError('empty-question', 'Type a question for the room.')
+  if (!isAnswered(a)) throw new RoomError('empty-answer', 'Type your own answer to it.')
 
   return {
     ...room,
-    progress,
-    totals: roundOver ? settleRound({ ...room, progress }) : (room.totals ?? {}),
-    history: [...(room.history ?? []), entry],
-    status,
-    // `pending` is always written explicitly — Realtime Database rejects
-    // undefined, so it must be null, never absent.
-    turn: {
-      seat: roundOver ? seat : seatNext,
-      pending: null,
-      pass: roundOver ? passNow : passNext,
-      // Whoever picks the turn up next has until this moment to act.
-      deadline: roundOver ? null : deadlineFrom(room, action.at),
+    status: 'answering',
+    round: {
+      ...room.round,
+      creatorUid: by,
+      question: q,
+      // The author's answer is an answer like any other, and is scored the
+      // same way. It simply arrives before the question goes up.
+      answers: { [by]: { text: a, at } },
+      openedAt: at,
+      deadline: deadlineFrom(room, at),
     },
   }
 }
 
-/** Deal one unused actor per player and open the first turn. */
-/** When the next turn must be acted on by, or null if the timer is off. */
-export function deadlineFrom(room, now = Date.now()) {
-  const secs = room.settings?.turnSeconds ?? 0
-  return secs > 0 ? (now || Date.now()) + secs * 1000 : null
-}
+/**
+ * One player's answer. The round closes itself the moment the last one lands,
+ * so nobody has to press anything to move the game on.
+ */
+export function submitAnswer(room, { by, text, at = 0 }, { autoClose = true } = {}) {
+  if (room?.status !== 'answering') throw new RoomError('not-answering', 'No question is open.')
+  if (!(room.order ?? []).includes(by)) throw new RoomError('not-playing', 'You are not in this room.')
+  if (hasAnswered(room, by)) throw new RoomError('already-answered', 'You have already answered.')
 
-/** Has the player on turn run out of time? */
-export function isTurnExpired(room, now = Date.now()) {
-  const d = room?.turn?.deadline
-  return Boolean(d) && now > d && room.status === 'playing'
+  const a = cleanAnswer(text)
+  if (!isAnswered(a)) throw new RoomError('empty-answer', 'Type an answer first.')
+
+  const next = {
+    ...room,
+    round: { ...room.round, answers: { ...(room.round?.answers ?? {}), [by]: { text: a, at } } },
+  }
+  return autoClose && everyoneAnswered(next) ? closeRound(next, { at }) : next
 }
 
 /**
- * Deal one round: a fresh actor for everybody, scores for the round reset,
- * running totals untouched. Used to open the game and to start each round
- * after it.
+ * Work out the groups, pay everybody, and move the totals on.
+ *
+ * Called when the last answer lands, when the clock runs out, or when the
+ * host calls time on a straggler. A player who never answered scores zero.
  */
-export function dealRound(room, cards, deps, { roundNo = 1 } = {}) {
-  const { shuffle } = deps
-  const order = room.order ?? []
-  if (order.length < 3) throw new RoomError('too-few', 'You need at least 3 players.')
+export function closeRound(room, { at = 0 } = {}) {
+  const order = room?.order ?? []
+  const creatorUid = authorUid(room)
+  const answers = room?.round?.answers ?? {}
 
-  // Identities do not repeat across rounds while the deck still has fresh
-  // ones; once it runs dry it starts over rather than refusing to deal.
-  const used = new Set(room.used ?? [])
-  let pool = (cards ?? []).filter((c) => !used.has(c.n))
-  if (pool.length < order.length) pool = [...(cards ?? [])]
-  if (pool.length < order.length) throw new RoomError('deck-too-small', 'Deck too small.')
+  const scores = scoreRound(answers, { order, creatorUid })
+  const totals = { ...(room?.totals ?? {}) }
+  for (const uid of order) totals[uid] = (totals[uid] ?? 0) + (scores[uid] ?? 0)
 
-  const dealt = shuffle(pool).slice(0, order.length)
-  const secrets = {}
-  const progress = {}
-  order.forEach((uid, i) => {
-    secrets[uid] = { actor: dealt[i].n, films: [...dealt[i].f] }
-    progress[uid] = blankProgress()
-  })
+  const groups = groupAnswers(answers, { order, creatorUid }).map((g) => ({
+    label: g.label,
+    size: g.size,
+    points: (g.size - 1) * 2,
+    withCreator: g.withCreator,
+    names: g.uids.map((uid) => room?.players?.[uid]?.name ?? ''),
+  }))
+
+  const entry = {
+    roundNo: room?.roundNo ?? 1,
+    creatorUid,
+    creatorName: room?.players?.[creatorUid]?.name ?? '',
+    question: room?.round?.question ?? '',
+    answer: answers[creatorUid]?.text ?? '',
+    groups,
+    missed: order.filter((uid) => !isAnswered(answers[uid]?.text)).length,
+    at,
+  }
+
+  const lastRound = (room?.roundNo ?? 1) >= (room?.settings?.rounds ?? DEFAULT_ROUNDS)
 
   return {
     ...room,
-    status: 'playing',
-    roundNo,
-    used: [...(room.used ?? []), ...dealt.map((c) => c.n)],
-    totals: room.totals ?? {},
-    secrets,
-    progress,
-    history: [],
-    turn: { seat: 0, pending: null, pass: 1, deadline: deadlineFrom(room) },
+    status: lastRound ? 'done' : 'reveal',
+    scores,
+    totals,
+    history: [...(room?.history ?? []), entry],
+    round: { ...room.round, deadline: null },
   }
 }
 
-/** Opening the game is just dealing round one. */
-export function startRoom(room, cards, deps) {
-  return dealRound({ ...room, used: [], totals: {} }, cards, deps, { roundNo: 1 })
+/** Host moves the table on from the reveal to the next round. */
+export function advanceRound(room, { at = 0 } = {}) {
+  if (room?.status !== 'reveal') throw new RoomError('not-reveal', 'The round is still running.')
+  return openRound(room, { roundNo: (room.roundNo ?? 1) + 1, at })
 }
 
-/** Add this round's scores to the running totals. */
-export function settleRound(room) {
-  const totals = { ...(room.totals ?? {}) }
-  for (const uid of room.order ?? []) {
-    totals[uid] = (totals[uid] ?? 0) + (progressFor(room.progress, uid).score ?? 0)
-  }
-  return totals
-}
-
-/** Cumulative table across every round played so far. */
+/** Running totals across every round, best first; seat breaks a tie. */
 export function matchStandings(room) {
-  const totals = room.totals ?? {}
-  return (room.order ?? [])
+  const totals = room?.totals ?? {}
+  const scores = room?.scores ?? {}
+  return (room?.order ?? [])
     .map((uid, seat) => ({
       uid,
       seat,
-      name: room.players?.[uid]?.name ?? '',
+      name: room?.players?.[uid]?.name ?? '',
       total: totals[uid] ?? 0,
-      round: progressFor(room.progress, uid).score ?? 0,
-      solved: progressFor(room.progress, uid).solved,
+      round: scores[uid] ?? 0,
+      answer: room?.round?.answers?.[uid]?.text ?? '',
     }))
     .sort((a, b) => b.total - a.total || a.seat - b.seat)
 }
 
-
-/**
- * Step one of a question: the player on turn puts it to the room. This does
- * not spend the turn — the turn is only consumed once somebody answers, so a
- * question nobody can answer costs nothing.
- */
-export function askQuestion(room, { by, question, answererUid, at = 0 }) {
-  if (!room || room.status !== 'playing') throw new RoomError('not-playing', 'The game is not running.')
-  const activeUid = (room.order ?? [])[room.turn?.seat ?? -1]
-  if (!activeUid || by !== activeUid) throw new RoomError('not-your-turn', 'It is not your turn.')
-  if (room.turn?.pending) throw new RoomError('already-asking', 'You already have a question out.')
-  const text = String(question ?? '').trim()
-  if (!text) throw new RoomError('empty-question', 'Type the question you asked.')
-  if (!answererUid || answererUid === by) throw new RoomError('bad-answerer', 'Someone else must answer.')
-
-  return {
-    ...room,
-    turn: {
-      ...room.turn,
-      pending: { type: 'question', question: text.slice(0, 140), askerUid: by, answererUid, at },
-    },
-  }
+/** Everyone tied at the top of a finished game. A goalless game has no winner. */
+export function winners(room) {
+  const table = matchStandings(room)
+  if (!table.length) return []
+  const top = table[0].total
+  if (top <= 0) return []
+  return table.filter((p) => p.total === top)
 }
 
 /**
- * A guess cannot be judged by the person making it: they are the one player
- * forbidden from reading their own card. So it goes to the same player who
- * answers their questions, who can see it.
+ * The host removes somebody. Their answer and their points go with them, and
+ * the round is nudged along so nobody waits on a player who is not there.
  */
-export function proposeGuess(room, { by, guess, answererUid, at = 0 }) {
-  if (!room || room.status !== 'playing') throw new RoomError('not-playing', 'The game is not running.')
-  const activeUid = (room.order ?? [])[room.turn?.seat ?? -1]
-  if (!activeUid || by !== activeUid) throw new RoomError('not-your-turn', 'It is not your turn.')
-  if (room.turn?.pending) throw new RoomError('already-asking', 'You already have one out.')
-  const text = String(guess ?? '').trim()
-  if (!text) throw new RoomError('empty-guess', 'Type the name you are guessing.')
-  if (!answererUid || answererUid === by) throw new RoomError('bad-answerer', 'Someone else must judge it.')
-
-  return {
-    ...room,
-    turn: {
-      ...room.turn,
-      pending: { type: 'guess', guess: text.slice(0, 60), askerUid: by, answererUid, at },
-    },
-  }
-}
-
-/** The judge says whether the guess was right, and the turn is spent. */
-export function judgeGuess(room, { by, correct, at = 0 }, deps) {
-  const pending = room?.turn?.pending
-  if (!pending || pending.type !== 'guess') throw new RoomError('nothing-pending', 'There is no guess waiting.')
-  if (by !== pending.answererUid) throw new RoomError('not-answerer', 'Someone else is judging.')
-
-  const cleared = { ...room, turn: { ...room.turn, pending: null } }
-  return applyAction(
-    cleared,
-    { by: pending.askerUid, type: 'guess', guess: pending.guess, correct: Boolean(correct), at },
-    deps,
-  )
-}
-
-/** Step two: the designated answerer says yes or no, and the turn is spent. */
-export function answerPending(room, { by, answer, at = 0 }, deps) {
-  const pending = room?.turn?.pending
-  if (!pending) throw new RoomError('nothing-pending', 'There is no question waiting.')
-  if (pending.type === 'guess') throw new RoomError('wrong-kind', 'That one is a guess to judge.')
-  if (by !== pending.answererUid) throw new RoomError('not-answerer', 'Someone else is answering.')
-  if (!ANSWERS.includes(answer)) throw new RoomError('bad-answer', 'The answer must be yes or no.')
-
-  const cleared = { ...room, turn: { ...room.turn, pending: null } }
-  return applyAction(
-    cleared,
-    { by: pending.askerUid, type: 'ask', question: pending.question, answer, at },
-    deps,
-  )
-}
-
-/**
- * The escape hatch for a question that cannot honestly be answered yes or no.
- * It leaves no trace in the history and costs the asker nothing, which is what
- * keeps the recorded answers strictly binary without forcing anyone to lie.
- */
-export function voidPending(room, { by }) {
-  const pending = room?.turn?.pending
-  if (!pending) throw new RoomError('nothing-pending', 'There is no question waiting.')
-  if (pending.type === 'guess') throw new RoomError('wrong-kind', 'A guess is right or wrong, not unanswerable.')
-  if (by !== pending.answererUid) throw new RoomError('not-answerer', 'Someone else is answering.')
-  return { ...room, turn: { ...room.turn, pending: null } }
-}
-
-
-/**
- * The host removes somebody. Their card and score go with them. If they were
- * on turn, or owed an answer, the game is nudged along so nobody is left
- * waiting on a player who is no longer there.
- */
-export function kickPlayer(room, { by, uid }, deps) {
-  if (by !== room.hostId) throw new RoomError('not-host', 'Only the host can remove a player.')
-  if (uid === room.hostId) throw new RoomError('not-self', 'You cannot remove yourself.')
-  if (!room.players?.[uid]) throw new RoomError('no-player', 'They have already left.')
+export function kickPlayer(room, { by, uid, at = 0 }) {
+  if (by !== room?.hostId) throw new RoomError('not-host', 'Only the host can remove a player.')
+  if (uid === room?.hostId) throw new RoomError('not-self', 'You cannot remove yourself.')
+  if (!room?.players?.[uid]) throw new RoomError('no-player', 'They have already left.')
 
   const players = { ...room.players }
   delete players[uid]
   const order = (room.order ?? []).filter((u) => u !== uid)
-  const progress = { ...room.progress }
-  delete progress[uid]
-  const secrets = { ...room.secrets }
-  delete secrets[uid]
+  const totals = { ...(room.totals ?? {}) }
+  delete totals[uid]
+  const answers = { ...(room.round?.answers ?? {}) }
+  delete answers[uid]
 
-  const next = { ...room, players, order, progress, secrets }
-  if (room.status !== 'playing') return next
-
-  if (order.length < 3) {
-    return { ...next, status: 'done', turn: { ...room.turn, pending: null } }
+  const next = {
+    ...room,
+    players,
+    order,
+    totals,
+    round: { ...(room.round ?? blankRound(null)), answers },
   }
 
-  const wasOnTurn = room.order?.[room.turn?.seat] === uid
-  const owedAnswer = room.turn?.pending?.answererUid === uid
-  const askedIt = room.turn?.pending?.askerUid === uid
+  if (!['writing', 'answering'].includes(room.status)) return next
+  if (order.length < MIN_PLAYERS) return { ...next, status: 'done' }
 
-  let seat = room.turn?.seat ?? 0
-  if (wasOnTurn || seat >= order.length) {
-    seat = deps.nextSeat(order, progress, Math.min(seat, order.length - 1) - 1) ?? 0
+  // The author walking out mid-question leaves nothing to answer, so the
+  // round is re-opened for whoever the rotation lands on now.
+  if (room.status === 'writing' || authorUid(room) === uid) {
+    return openRound(next, { roundNo: next.roundNo ?? 1, at })
   }
-
-  return {
-    ...next,
-    status: deps.isGameOver(order, progress) ? 'done' : 'playing',
-    turn: {
-      seat,
-      // A question nobody is left to answer is dropped, not left hanging.
-      pending: wasOnTurn || owedAnswer || askedIt ? null : room.turn.pending,
-      round: room.turn?.round ?? 1,
-      deadline: deadlineFrom(room),
-    },
-  }
+  return everyoneAnswered(next) ? closeRound(next, { at }) : next
 }
 
-
-/** A chat line, trimmed and capped. Returns null when there is nothing to say. */
+/** A chat line, trimmed and capped. Null when there is nothing to say. */
 export function chatMessage({ uid, name, text, at = 0 }) {
   const body = String(text ?? '').trim()
   if (!body) return null
   return { uid, name: String(name ?? '').slice(0, 14), text: body.slice(0, 200), at }
-}
-
-
-/**
- * Open the choosing phase for a round. Identities are not dealt here: each
- * player writes one for the person on their left, so there is no moment at
- * which anybody's own card passes through their own device.
- */
-export function openChoosing(room, { roundNo = 1 } = {}) {
-  if ((room.order ?? []).length < 3) throw new RoomError('too-few', 'You need at least 3 players.')
-  return {
-    ...room,
-    status: 'choosing',
-    roundNo,
-    totals: room.totals ?? {},
-    history: [],
-    turn: { seat: 0, pending: null, pass: 1, deadline: null },
-  }
-}
-
-/** Everyone has an identity; start playing for real. */
-export function beginPlay(room) {
-  const order = room.order ?? []
-  const progress = {}
-  for (const uid of order) progress[uid] = blankProgress()
-  const dealt = order.map((uid) => room.secrets?.[uid]?.actor).filter(Boolean)
-  return {
-    ...room,
-    status: 'playing',
-    progress,
-    history: [],
-    used: [...new Set([...(room.used ?? []), ...dealt])],
-    turn: { seat: 0, pending: null, pass: 1, deadline: deadlineFrom(room) },
-  }
 }

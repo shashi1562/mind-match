@@ -1,8 +1,6 @@
 <script setup>
 import { computed } from 'vue'
 import { useRoomStore } from '../../stores/room.js'
-import { DECKS } from '../../data/decks.js'
-import { shuffle } from '../../lib/game.js'
 import PopButton from '../../components/PopButton.vue'
 import PlayerAvatar from '../../components/PlayerAvatar.vue'
 import Icon from '../../components/Icon.vue'
@@ -10,21 +8,11 @@ import Icon from '../../components/Icon.vue'
 const room = useRoomStore()
 
 const fan = ['fan-a', 'fan-b', 'fan-c', 'fan-d', 'fan-e']
-const marquee = computed(() => {
-  const picks = shuffle(DECKS.all.cards).slice(0, 20).map((c) => c.n)
-  return [...picks, ...picks]
-})
-const total = computed(() => room.packCards.length)
-
-const PACKS = [
-  { id: 'stars', tone: 'bg-tangerine', icon: 'star' },
-  { id: 'deep', tone: 'bg-sky', icon: 'film' },
-]
 
 const features = [
-  { icon: 'eye', tone: 'bg-sky', t: 'Everyone sees', d: 'your secret card, except you' },
-  { icon: 'chat', tone: 'bg-tangerine', t: 'Ask yes/no', d: 'questions to the room' },
-  { icon: 'star', tone: 'bg-grass', t: 'Guess fast', d: 'fewer questions, more points' },
+  { icon: 'bulb', tone: 'bg-tangerine', t: 'One asks', d: 'a question, and answers it' },
+  { icon: 'chat', tone: 'bg-sky', t: 'All answer', d: 'blind, on their own phone' },
+  { icon: 'users', tone: 'bg-grass', t: 'Matches pay', d: '2 points a head' },
 ]
 
 const canStart = computed(() => room.myName.trim().length >= 2)
@@ -40,14 +28,14 @@ const canStart = computed(() => room.myName.trim().length >= 2)
       <h1
         class="font-display text-[3.5rem] font-bold leading-[0.85] text-white drop-shadow-[0_4px_0_rgba(74,43,166,0.55)]"
       >
-        WHO<br />AM <span class="text-sunny">I?</span>
+        MIND<br /><span class="text-sunny">MATCH</span>
       </h1>
 
       <div
         class="mt-3 inline-block rounded-full bg-coral px-5 py-1.5 shadow-[0_4px_0_theme(colors.coral.deep)]"
       >
         <span class="font-display text-sm font-semibold uppercase tracking-wide text-white">
-          Guess your own identity
+          Think the same thing
         </span>
       </div>
 
@@ -60,8 +48,8 @@ const canStart = computed(() => room.myName.trim().length >= 2)
         >
           <span
             class="absolute -top-3 left-1/2 -translate-x-1/2 rounded-lg px-2 py-0.5 font-display text-xs font-bold shadow-[0_2px_0_rgba(0,0,0,0.18)]"
-            :class="i === 2 ? 'bg-coral text-white' : 'bg-sunny text-ink'"
-            >?</span
+            :class="i === 2 ? 'bg-sunny text-ink' : 'bg-white text-ink-faint'"
+            >{{ i === 2 ? '★' : '?' }}</span
           >
           <PlayerAvatar :seed="seed" :size="i === 2 ? 48 : 42" />
         </div>
@@ -147,8 +135,8 @@ const canStart = computed(() => room.myName.trim().length >= 2)
           Online play isn't switched on yet
         </h3>
         <p class="mt-1.5 text-sm leading-snug text-ink-soft">
-          The database is refusing new rooms because the security rules for this game
-          haven't been published. Everything else is ready and waiting.
+          The database is refusing new rooms because the security rules for this game haven't been
+          published. Everything else is ready and waiting.
         </p>
         <PopButton tone="tangerine" size="md" block class="mt-3" @click="room.playDemo()">
           Play the demo instead
@@ -175,56 +163,34 @@ const canStart = computed(() => room.myName.trim().length >= 2)
       </p>
     </div>
 
-    <div class="mt-6 px-1">
-      <div class="flex items-baseline justify-between">
-        <h2 class="font-display text-lg font-bold text-white">Pick your packs</h2>
-        <span class="text-xs font-semibold text-white/60">Tap to toggle</span>
+    <div class="card mt-5 overflow-hidden">
+      <div class="bg-ink-deep px-5 py-3">
+        <p class="font-display text-sm font-bold uppercase tracking-wide text-white/60">
+          One round, scored
+        </p>
+        <p class="mt-1 font-display text-lg font-bold text-white">
+          “Name a popular superhero.”
+        </p>
       </div>
-
-      <div class="mt-3 grid grid-cols-2 gap-3">
-        <button
-          v-for="p in PACKS"
-          :key="p.id"
-          type="button"
-          class="relative rounded-3xl p-4 text-left text-white transition-transform active:scale-[0.97]"
-          :class="[p.tone, room.packs.includes(p.id) ? 'shadow-float' : 'opacity-55 saturate-50']"
-          :aria-pressed="room.packs.includes(p.id)"
-          @click="room.togglePack(p.id)"
-        >
-          <span class="grid h-9 w-9 place-items-center rounded-xl bg-white/25 text-white">
-            <Icon :name="p.icon" :size="19" />
-          </span>
-          <span
-            v-if="room.packs.includes(p.id)"
-            class="absolute right-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-white text-grass"
-            ><Icon name="check" :size="15" :stroke="3"
-          /></span>
-          <p class="mt-3 font-display text-xl font-bold leading-tight">{{ DECKS[p.id].name }}</p>
-          <p class="mt-1 text-xs leading-snug text-white/85">{{ DECKS[p.id].blurb }}</p>
-          <span class="mt-2 inline-block rounded-full bg-black/20 px-2.5 py-0.5 text-xs font-bold">
-            {{ DECKS[p.id].cards.length }} actors
-          </span>
-        </button>
-      </div>
-    </div>
-
-    <div class="-mx-4 mt-7">
-      <div class="overflow-hidden bg-ink-deep py-2.5">
-        <div class="flex w-max animate-ticker gap-5 whitespace-nowrap">
-          <span
-            v-for="(n, i) in marquee"
-            :key="i"
-            class="font-display text-sm font-semibold text-white/70"
-          >
-            {{ n }} <Icon name="star" :size="12" class="inline text-sunny" />
-          </span>
-        </div>
-      </div>
-      <p class="bg-ink-deep/90 py-2.5 text-center text-xs font-semibold text-white/45">
-        {{ total }} actors in play · {{ room.packs.length }} pack{{
-          room.packs.length > 1 ? 's' : ''
-        }}
-        on
+      <ul class="divide-y divide-surface-sink">
+        <li class="flex items-center gap-3 px-5 py-3">
+          <span class="pill bg-grass text-white">6</span>
+          <span class="flex-1 font-display font-bold text-ink">Spider-Man</span>
+          <span class="font-display font-bold text-grass-deep">+10</span>
+        </li>
+        <li class="flex items-center gap-3 px-5 py-3">
+          <span class="pill bg-sky text-white">2</span>
+          <span class="flex-1 font-display font-bold text-ink">Hulk</span>
+          <span class="font-display font-bold text-sky-deep">+2</span>
+        </li>
+        <li class="flex items-center gap-3 px-5 py-3">
+          <span class="pill bg-ink-faint text-white">1</span>
+          <span class="flex-1 font-display font-bold text-ink-faint">Batman</span>
+          <span class="font-display font-bold text-ink-faint">0</span>
+        </li>
+      </ul>
+      <p class="bg-surface px-5 py-2.5 text-center text-xs font-semibold text-ink-soft">
+        2 points for every other player who said what you said
       </p>
     </div>
   </div>

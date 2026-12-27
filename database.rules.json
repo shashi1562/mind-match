@@ -17,6 +17,32 @@
       }
     },
 
+    "mindmatchIndex": {
+      ".read": "auth != null",
+      "$code": {
+        ".write": "auth != null && $code.length == 6"
+      }
+    },
+
+    "mindmatchRooms": {
+      "$code": {
+        ".write": "auth != null && $code.length == 6",
+
+        "meta": { ".read": "auth != null" },
+        "players": { ".read": "auth != null" },
+        "history": { ".read": "auth != null" },
+        "chat": { ".read": "auth != null" },
+
+        "round": { ".read": "auth != null" },
+
+        "answers": {
+          "$uid": {
+            ".read": "auth != null && (auth.uid == $uid || root.child('mindmatchRooms').child($code).child('meta/status').val() == 'reveal' || root.child('mindmatchRooms').child($code).child('meta/status').val() == 'done')"
+          }
+        }
+      }
+    },
+
     "whoamiIndex": {
       ".read": "auth != null",
       "$code": {

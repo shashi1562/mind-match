@@ -2,7 +2,7 @@
  * Which rooms a sweep should remove.
  *
  * Pure, so the rule about what counts as abandoned is testable without a
- * database. `index` is the raw whoamiIndex snapshot: code -> { at }.
+ * database. `index` is the raw mindmatchIndex snapshot: code -> { at }.
  */
 export function staleCodes(index, { now = Date.now(), ttlMs, limit = 25, keep = [] } = {}) {
   if (!index || typeof index !== 'object') return []

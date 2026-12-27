@@ -1,158 +1,91 @@
-# Who Am I?
+# Mind Match
 
-A pass-and-play party game for 3–8 people in the same room. Everyone is dealt a
-secret identity — a Telugu actor. **Everyone can see yours except you.** Ask the
-room yes-or-no questions until you work out who you are. Stuck? Buy one of your
-own films, at a price.
+A party game for 3–8 players, built with Vue 3, Pinia, Tailwind and Firebase
+Realtime Database.
 
-One phone. No accounts, no rooms, no internet once it has loaded.
+Each round one player writes a question **and their own answer to it**.
+Everyone else answers it blind. Then every answer is revealed at once, grouped
+by what people actually said — and **you score 2 points for every other player
+who gave the same answer as you**.
 
-**[Full rules and house rules →](RULES.md)**
+You are not trying to be right. You are trying to be ordinary.
 
-## How a turn works
+> Rahul asks *"Name a popular superhero"* and answers **Spider-Man**. Five
+> others say Spider-Man too, so all six of them score 10. Two say Hulk and
+> score 2 each. One says Batman and scores nothing.
 
-1. **Hold it facing out.** The player takes the phone and holds it up like a
-   headband, screen towards the room.
-2. **Someone else taps Reveal.** The identity appears for everyone but the
-   person holding it.
-3. **Ask yes-or-no questions.** *"Am I a hero?" "Am I still acting?" "Was I in
-   Baahubali?"* The room answers aloud, then taps **Yes**, **No** or **Sort
-   of**. Every answer is logged as a Y / N / ? chip so the player can keep
-   track.
-4. **Guess out loud.** The room taps **Got it** or **Wrong**.
-5. **Pass it on.** Scores update, the phone goes round.
+The full rules, including what counts as the same answer, are in
+**[RULES.md](RULES.md)**.
 
-## Scoring
+## Two ways to play
 
-Every turn starts worth **15 points** and you spend them as you go:
-
-| Action | Cost |
-| --- | --- |
-| Each question answered | −1 |
-| Each wrong guess | −2 |
-| Each film revealed | −3 |
-
-Solve it and you keep whatever is left, never less than **3**. Run out of time
-or give up and you score **nothing**. Ties are broken by who spent the fewest
-questions.
-
-## Decks
-
-| Deck | Actors | What's in it |
-| --- | --- | --- |
-| **Star Power** | 45 | The names everyone at the table already knows |
-| **Deep Cuts** | 55 | Character actors, comedians, veterans and newer faces |
-| **Full House** | 100 | Both decks shuffled together |
-
-100 actors, 315 film credits. Identities never repeat inside a single game, and
-each actor carries 2–4 films that can be bought one at a time as clues.
-
-## Settings
-
-- 3–8 players
-- 1, 2 or 3 rounds — everyone gets one turn per round
-- Turn timer: 60s, 90s, 2 min, or off
-- Sound and haptics toggle
-
-Player names, deck, rounds and timer are remembered between sessions.
-
-## Online mode (in progress, `online-mode` branch)
-
-Everyone on their own phone, joining with a six-character room code. The turn
-engine and screens are built; the Firebase adapter is not, so the app currently
-runs against `src/lib/mockTransport.js` — bots fill the other seats on your own
-device. The banner in the room says so.
-
-**Your own card is withheld, not merely hidden.** It is never sent to your
-device while the game runs, and is released only once the room is done so you
-still find out who you were. The database rules enforce exactly that:
-
-```
-secrets/$uid  .read = auth.uid != $uid  ||  meta/status == 'done'
-```
-
-Read permission is granted per child path and never at the room node, because
-Realtime Database read rules cascade downward and cannot be narrowed by a
-descendant — granting read on the room would expose every secret in it.
-
-### Abandoned rooms
-
-Rooms are swept 12 hours after they were last opened or dealt. The app does it
-opportunistically whenever somebody opens a room, so the database tidies itself
-in proportion to use — no scheduled job, no paid plan. By hand:
-
-```
-npm run rooms:sweep          # delete what is past its time
-node scripts/sweep-rooms.mjs --dry   # list them, delete nothing
-```
-
-A sweep cannot simply list `whoamiRooms`, because read rules cascade downward
-and a rule that allowed listing would also expose every secret inside every
-room. So `whoamiIndex` holds room codes and timestamps, and nothing else.
-
-### Expected database layout
-
-```
-whoamiIndex/<CODE>   { at }   - codes and timestamps only, for sweeping
-
-whoamiRooms/<CODE>/
-  meta/     status, hostId, packs, createdAt
-  players/  <uid> -> { name, joinedAt }
-  progress/ <uid> -> { turns, questions, wrongGuesses, filmsShown, solved, score }
-  turn/     { seat, pending }
-  history/  append-only list of asks, guesses and film reveals
-  secrets/  <uid> -> { actor, films }
-```
-
-The in-memory room object is flat; the adapter maps `status` onto `meta/status`,
-which is the path the rules check.
-
-**Publishing the rules replaces the whole project's ruleset.** This file carries
-the CineGuess `rooms` and `groupRooms` blocks forward unchanged for that reason —
-deploying either repo's file must not wipe the other's.
-
-```
-npm run rules:publish
-```
-
-That signs in (browser, once), deploys, and then runs `scripts/check-db.mjs`
-to prove it worked — including both halves of the privacy rule. Preview what
-would go up, without signing in, with `DRY_RUN=1 npm run rules:publish`.
+- **Online** — everyone on their own phone, joined by a six-character room
+  code. Scores, the question and the reveal stay in step across every device.
+- **Pass & play** — one phone handed round the table, with a handoff card
+  between every player so nobody sees anybody else's answer. Works offline
+  once the page has loaded.
 
 ## Running it
 
 ```bash
 npm install
-npm run dev       # http://localhost:5173
-npm test          # 41 unit tests over the game logic, deck and store
+npm run dev        # http://localhost:5173
+npm test           # 95 tests
 npm run build
 ```
 
-To preview exactly what GitHub Pages serves:
+`?demo=1` fills a room with bots on this device, so you can see a whole round
+without finding seven other people. `?bots=2` shrinks the table.
+
+## How it is put together
+
+The game logic is pure and lives apart from both the network and the UI, which
+is what makes the same code run a live room, a pass-and-play game and a test.
+
+| | |
+| --- | --- |
+| `src/lib/match.js` | Normalising answers and scoring them. The heart of the game. |
+| `src/lib/online.js` | The round reducer: snapshot in, next snapshot out. |
+| `src/lib/firebaseTransport.js` | The live room, over Realtime Database. |
+| `src/lib/mockTransport.js` | The same surface, backed by bots on this device. |
+| `src/stores/room.js` | The online game as the UI sees it. |
+| `src/stores/game.js` | The pass-and-play game, same scoring core. |
+| `src/views/` | Screens, split into `online/` and `local/`. |
+
+### Keeping answers hidden
+
+The one thing that would ruin the game is reading somebody else's answer
+before you have given yours, so the database rules — not the client — are what
+prevent it.
+
+`answers/$uid` is readable **by its owner**, and by everybody **once the round
+has been called**. That leaves a chicken and egg: scoring needs the answers,
+but the answers only open at the reveal. It is solved with
+`round/answered/$uid`, a public flag that carries no content — just the fact
+that somebody has submitted. That is enough to know when the round is
+complete, and to draw *"5 of 8 in"* while it runs. The host flips the room to
+`reveal`, which opens the answers, and only then works out the score.
+
+## Firebase
+
+The app shares the `guessmynum` project with CineGuess and Who Am I, and owns
+two top-level paths of its own: `mindmatchRooms` and `mindmatchIndex`. The web
+config in `src/lib/firebaseConfig.js` is a public identifier, not a secret —
+access is controlled by `database.rules.json`.
+
+**Online play does not work until those rules are published.** Until then the
+app says so on the home screen and offers the bot demo instead.
 
 ```bash
-GITHUB_PAGES=true npm run build
-GITHUB_PAGES=true npx vite preview
+npm run rules:publish          # deploy the rules, then verify them
+DRY_RUN=1 npm run rules:publish  # show what would go up, change nothing
+node scripts/check-db.mjs      # verify only
+npm run rooms:sweep -- --dry   # list abandoned rooms
 ```
 
-## Stack
+A rules deploy replaces the **whole** project ruleset, so
+`database.rules.json` carries CineGuess's `rooms`/`groupRooms` and Who Am I's
+`whoamiRooms` forward unchanged. Do not delete them.
 
-Vue 3 + Vite + Pinia + Tailwind. No backend, no analytics, no third-party
-runtime beyond `canvas-confetti`. State lives in memory; only the setup
-preferences touch `localStorage`.
-
-Pushing to `main` builds, runs the tests, and deploys to GitHub Pages via
-`.github/workflows/deploy.yml`.
-
-## Design
-
-Hand-painted South Indian film poster: marigold and vermillion on theatre ink,
-halftone dots, paper grain, hard screen-print shadows and film-strip
-perforations. Type is *Rozha One* for display, *Khand* for labels and *Mukta*
-for body — all faces with Devanagari roots.
-
-## A note on the deck
-
-Clues are film credits and nothing else — no personal details, no gossip, only
-widely documented, publicly known work. The deck is curated rather than scraped,
-so every title is one the actor is actually known for.
+Rooms are swept after 12 hours of being untouched, opportunistically whenever
+somebody opens a new one, so there is no scheduled job to run.

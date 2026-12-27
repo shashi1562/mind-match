@@ -12,14 +12,15 @@ export const firebaseConfig = {
 }
 
 // The top-level path this game owns. CineGuess uses rooms/ and groupRooms/
-// in the same project; keeping them apart is what lets each have its own rules.
-export const ROOMS = 'whoamiRooms'
+// and Who Am I uses whoamiRooms/ in the same project; keeping them apart is
+// what lets each have its own rules.
+export const ROOMS = 'mindmatchRooms'
 
 // A list of room codes and when they were opened — and nothing else. It exists
-// because nobody can be allowed to read whoamiRooms as a whole: read rules
+// because nobody can be allowed to read mindmatchRooms as a whole: read rules
 // cascade downward, so a rule that let a client list rooms would also let it
-// read every secret inside them.
-export const INDEX = 'whoamiIndex'
+// read every answer inside them.
+export const INDEX = 'mindmatchIndex'
 
 // How long a room may sit untouched before a sweep removes it. A game runs
 // well under an hour; twelve is generous.

@@ -1,375 +1,272 @@
 /**
- * A stand-in for the Firebase adapter, so the UI can be built and demonstrated
- * before any rules are published. It exposes exactly the surface the real
- * adapter will: subscribe to a room, send an action, get an error back.
+ * A whole table of players on one device, for ?demo=1 and for tests.
  *
- * Bots fill the other seats. Questions they ask are drawn from templates that
- * can actually be checked against the deck, so bot-to-bot answers are honest.
- * A question YOU type is free text the mock cannot evaluate, so a bot answers
- * it with a coin flip — the one place this mock is not a real game.
+ * It exposes the same surface as the Firebase transport, so neither the store
+ * nor the views know which one they are talking to. The reducer underneath is
+ * the real one — only the network is pretend.
+ *
+ * The bots cannot read, so they cannot answer a question honestly. What they
+ * can do is behave like a table: most of them reach for the obvious answer
+ * and a couple go their own way, which is what makes the groups, and the
+ * scoring, look like a real round.
  */
-import { DECKS } from '../data/decks.js'
-import { shuffle } from './game.js'
-import { answererSeat, isGameOver, makeRoomCode, nextSeat, seatOrder } from './room.js'
-import { allReady, randomIdentity, resolveIdentity, targetFor } from './picks.js'
 import {
-  answerPending,
-  applyAction,
-  askQuestion,
-  beginPlay,
+  RoomError,
+  advanceRound,
+  authorUid,
   chatMessage,
-  dealRound,
-  openChoosing,
-  judgeGuess,
+  closeRound,
   kickPlayer,
-  progressFor,
-  proposeGuess,
   startRoom,
-  voidPending,
+  submitAnswer,
+  submitQuestion,
 } from './online.js'
+import { PROMPTS } from '../data/prompts.js'
+import { shuffle } from './game.js'
 
-const BOT_NAMES = ['Rahul', 'Priya', 'Arun', 'Sneha', 'Kiran', 'Divya', 'Teja']
+const BOT_NAMES = ['Priya', 'Arjun', 'Meera', 'Rohit', 'Divya', 'Karthik', 'Anjali']
 
-const deps = { nextSeat, isGameOver, shuffle }
-
-// Templates a bot can both ask and answer truthfully from deck data alone.
-const TEMPLATES = [
-  {
-    build: (card, deck) => {
-      const other = deck[Math.floor(Math.random() * deck.length)]
-      const film = other.f[Math.floor(Math.random() * other.f.length)]
-      return { question: `Was I in ${film}?`, truth: card.f.includes(film) }
-    },
-  },
-  {
-    build: (card) => ({
-      question: 'Do I have more than two films listed?',
-      truth: card.f.length > 2,
-    }),
-  },
-  {
-    build: (card) => ({
-      question: 'Does my name start with a letter before M?',
-      truth: card.n[0].toUpperCase() < 'M',
-    }),
-  },
-  {
-    build: (card) => ({
-      question: 'Am I one of the big household names?',
-      truth: DECKS.stars.cards.some((c) => c.n === card.n),
-    }),
-  },
-  {
-    build: (card) => ({ question: 'Is my name one word?', truth: !card.n.includes(' ') }),
-  },
+/**
+ * What a bot might type. The first of each list is the answer most people
+ * would give, and the bots pick it most of the time — so the table usually
+ * produces one big group and a couple of outliers, as a real one does.
+ */
+const BOT_ANSWERS = [
+  ['Spider-Man', 'Batman', 'Hulk', 'Iron Man', 'Superman'],
+  ['Pizza', 'Pasta', 'Biryani', 'Burger', 'Dosa'],
+  ['Blue', 'Red', 'Green', 'Yellow', 'Purple'],
+  ['Dog', 'Cat', 'Elephant', 'Tiger', 'Horse'],
+  ['Monday', 'Sunday', 'Friday', 'Saturday'],
+  ['Coffee', 'Tea', 'Water', 'Juice'],
 ]
+
+const MOCK_ANSWER = 'Spider-Man'
 
 export function createMockTransport({
   myName = 'You',
+  settings = {},
   botCount = 5,
-  packs = ['stars', 'deep'],
-  settings = { rounds: 4, turnSeconds: 0 },
-  speed = 1700,
+  think = 900,
 } = {}) {
+  const me = 'me'
   const listeners = new Set()
-  let room = null
-  let timer = null
+  const timers = new Set()
   let destroyed = false
 
-  const me = 'u0'
-  const cards = () => {
-    const picked = packs.flatMap((id) => DECKS[id]?.cards ?? [])
-    return picked.length ? picked : DECKS.all.cards
+  const bots = shuffle(BOT_NAMES).slice(0, Math.max(2, Math.min(7, botCount)))
+  const players = { [me]: { name: myName.slice(0, 14), joinedAt: 1, online: true } }
+  bots.forEach((name, i) => {
+    players[`bot${i}`] = { name, joinedAt: 2 + i, online: true }
+  })
+
+  let room = {
+    code: 'DEMO42',
+    status: 'lobby',
+    hostId: me,
+    settings: { rounds: 5, answerSeconds: 0, ...settings },
+    roundNo: 1,
+    totals: {},
+    scores: {},
+    players,
+    order: Object.keys(players),
+    round: { creatorUid: null, question: '', openedAt: 0, deadline: null, answered: {}, answers: {} },
+    history: [],
+    chat: [],
   }
 
-  // Always hand out a fresh, filtered copy: it keeps your own card hidden
-  // and guarantees a new object reference so Vue actually re-renders.
+  const botUids = () => room.order.filter((uid) => uid !== me)
   const emit = () => {
-    const snap = visible()
+    if (destroyed) return
+    const snap = { ...room, round: { ...room.round } }
     listeners.forEach((cb) => cb(snap))
   }
 
-  function setRoom(next) {
-    room = next
-    emit()
-    schedule()
+  /** Keep `answered` in step with the answers the reducer has recorded. */
+  function syncFlags() {
+    const answered = {}
+    for (const uid of Object.keys(room.round.answers ?? {})) answered[uid] = true
+    room.round = { ...room.round, answered }
   }
 
-  /**
-   * Everything the local device is allowed to see. Your own card is withheld
-   * while the game runs — not hidden in the UI, actually never sent — and
-   * released once the room is done so you still find out who you were.
-   */
-  function visible() {
-    if (!room) return null
-    const over = room.status === 'done'
-    const secrets = {}
-    for (const [uid, s] of Object.entries(room.secrets ?? {})) {
-      if (uid !== me || over) secrets[uid] = s
+  const later = (fn, ms) => {
+    const t = setTimeout(() => {
+      timers.delete(t)
+      if (!destroyed) fn()
+    }, ms)
+    timers.add(t)
+    return t
+  }
+
+  const pick = (list) => list[Math.floor(Math.random() * list.length)]
+
+  /** Most bots say the obvious thing; roughly one in three does not. */
+  function botAnswer(pool) {
+    return Math.random() < 0.62 ? pool[0] : pick(pool.slice(1))
+  }
+
+  /** The bots take their turn: write a question, or answer the one that is up. */
+  function botsPlay() {
+    if (destroyed) return
+
+    if (room.status === 'writing') {
+      const author = authorUid(room)
+      if (author === me || !author) return
+      const pool = pick(BOT_ANSWERS)
+      later(() => {
+        if (destroyed || room.status !== 'writing') return
+        room = submitQuestion(room, {
+          by: author,
+          question: pick(PROMPTS),
+          answer: pool[0],
+          at: Date.now(),
+        })
+        room.pool = pool
+        syncFlags()
+        emit()
+        botsPlay()
+      }, think)
+      return
     }
-    return { ...room, secrets }
+
+    if (room.status !== 'answering') return
+    const pool = room.pool ?? BOT_ANSWERS[0]
+    const waiting = botUids().filter((uid) => !room.round.answers?.[uid])
+    waiting.forEach((uid, i) => {
+      later(() => {
+        if (destroyed || room.status !== 'answering') return
+        if (room.round.answers?.[uid]) return
+        room = submitAnswer(room, { by: uid, text: botAnswer(pool), at: Date.now() })
+        syncFlags()
+        emit()
+      }, think + i * 420 + Math.random() * 500)
+    })
   }
 
-  function create() {
-    const players = { [me]: { name: myName, joinedAt: Date.now() } }
-    room = {
-      code: makeRoomCode(),
-      status: 'lobby',
-      hostId: me,
-      settings,
-      players,
-      order: [me],
-      progress: {},
-      secrets: {},
-      history: [],
-      chat: [],
-      turn: { seat: 0, pending: null },
-    }
-    emit()
-    // Bots trickle in, so the lobby actually feels like people joining.
-    for (let i = 0; i < botCount; i++) {
-      setTimeout(() => {
-        if (destroyed || !room || room.status !== 'lobby') return
-        const uid = `b${i}`
-        const players = {
-          ...room.players,
-          [uid]: { name: BOT_NAMES[i % BOT_NAMES.length], joinedAt: Date.now() + i },
-        }
-        setRoom({ ...room, players, order: seatOrder(players) })
-      }, 600 + i * 750)
-    }
-    return room.code
-  }
-
-  function start() {
-    setRoom(startRoom(room, cards(), deps))
-  }
-
-  // ---- actions from the local player -------------------------------------
-  const activeUid = () => room?.order?.[room.turn.seat]
-  const answererUid = () => room?.order?.[answererSeat(room.order, room.turn.seat)]
-
-  const api = {
-    me,
-    get code() {
-      return room?.code ?? ''
+  return {
+    get me() {
+      return me
     },
+    get code() {
+      return room.code
+    },
+
     subscribe(cb) {
       listeners.add(cb)
-      cb(visible())
+      cb({ ...room })
       return () => listeners.delete(cb)
     },
-    create,
-    join() {
-      throw new Error('Demo mode runs on this device only — drop ?demo=1 to join a real room.')
+
+    async create(name) {
+      room.players[me].name = String(name || 'You').slice(0, 14)
+      emit()
+      return room.code
     },
-    start,
-    ask(question) {
-      setRoom(askQuestion(room, { by: me, question, answererUid: answererUid(), at: Date.now() }))
+
+    async join() {
+      emit()
+      return room.code
     },
-    answer(ans) {
-      setRoom(answerPending(room, { by: me, answer: ans, at: Date.now() }, deps))
+
+    async start() {
+      room = startRoom(room, { at: Date.now() })
+      syncFlags()
+      emit()
+      botsPlay()
     },
-    skipAnswer() {
-      setRoom(voidPending(room, { by: me }))
+
+    async submitQuestion(question, answer) {
+      room = submitQuestion(room, { by: me, question, answer, at: Date.now() })
+      // The bots are answering a question they cannot read, so they need a
+      // pool to draw from. Theirs starts with what the author said, which is
+      // what gives the author a group to match.
+      room.pool = [answer, ...pick(BOT_ANSWERS).slice(1)]
+      syncFlags()
+      emit()
+      botsPlay()
     },
-    sendChat(text) {
-      const msg = chatMessage({ uid: me, name: room.players[me]?.name ?? 'You', text, at: Date.now() })
-      if (msg) setRoom({ ...room, chat: [...(room.chat ?? []), msg] })
+
+    async submitAnswer(text) {
+      room = submitAnswer(room, { by: me, text, at: Date.now() })
+      syncFlags()
+      emit()
     },
-    takenActors() {
-      return Object.values(room.secrets ?? {}).map((x) => x?.actor).filter(Boolean)
+
+    everyoneAnswered() {
+      return room.order.every((uid) => Boolean(room.round.answers?.[uid]))
     },
-    myTarget() {
-      return targetFor(room.order, me)
+
+    answeredCount() {
+      return room.order.filter((uid) => room.round.answers?.[uid]).length
     },
-    seedTarget(cards) {
-      const target = targetFor(room.order, me)
-      if (!target || room.secrets?.[target]?.actor) return
-      const pick = randomIdentity(cards, this.takenActors())
-      if (pick) setRoom({ ...room, secrets: { ...room.secrets, [target]: pick } })
+
+    async closeNow() {
+      if (!['answering', 'reveal'].includes(room.status)) return
+      room = closeRound(room, { at: Date.now() })
+      emit()
     },
-    choose(name, cards) {
-      const target = targetFor(room.order, me)
-      const pick = name ? resolveIdentity(name, cards) : randomIdentity(cards, this.takenActors())
-      if (!pick) throw new Error('Type a name, or take a random one.')
-      const players = { ...room.players, [me]: { ...room.players[me], ready: true } }
-      setRoom({ ...room, players, secrets: { ...room.secrets, [target]: pick } })
-      // The bots make their minds up straight away.
-      botsChoose(cards)
+
+    async nextRound() {
+      room = advanceRound(room, { at: Date.now() })
+      delete room.pool
+      syncFlags()
+      emit()
+      botsPlay()
     },
-    openPicking(roundNo) {
-      const players = Object.fromEntries(
-        Object.entries(room.players).map(([k, v]) => [k, { ...v, ready: false }]),
-      )
-      const next = openChoosing({ ...room, players }, { roundNo })
-      setRoom(roundNo > 1 ? { ...next, secrets: {} } : next)
+
+    async kick(uid) {
+      room = kickPlayer(room, { by: me, uid, at: Date.now() })
+      syncFlags()
+      emit()
+      botsPlay()
     },
-    beginPlay() {
-      const next = beginPlay({ ...room })
-      const players = Object.fromEntries(
-        Object.entries(next.players).map(([k, v]) => [k, { ...v, ready: false }]),
-      )
-      setRoom({ ...next, players })
+
+    async setSettings(next) {
+      room = { ...room, settings: { ...room.settings, ...next } }
+      emit()
     },
-    everyoneReady() {
-      return allReady(room.players, room.order)
+
+    async sendChat(text) {
+      const msg = chatMessage({ uid: me, name: room.players[me].name, text, at: Date.now() })
+      if (!msg) return
+      room = { ...room, chat: [...room.chat, msg] }
+      emit()
+      // Somebody always says something back.
+      later(() => {
+        const uid = pick(botUids())
+        if (!uid) return
+        room = {
+          ...room,
+          chat: [
+            ...room.chat,
+            chatMessage({
+              uid,
+              name: room.players[uid].name,
+              text: pick(['Good one', 'Hmm', 'No chance', 'Easy', 'Who wrote that?']),
+              at: Date.now(),
+            }),
+          ],
+        }
+        emit()
+      }, 1400)
     },
-    nextRound() {
-      setRoom(dealRound(room, cards(), deps, { roundNo: (room.roundNo ?? 1) + 1 }))
+
+    async claimHost() {
+      return false
     },
-    kick(uid) {
-      setRoom(kickPlayer(room, { by: me, uid }, deps))
-    },
-    pass() {
-      setRoom(applyAction(room, { by: me, type: 'pass', at: Date.now() }, deps))
-    },
-    setSettings(next) {
-      setRoom({ ...room, settings: { ...room.settings, ...next } })
-    },
-    guess(name) {
-      setRoom(
-        proposeGuess(room, { by: me, guess: name, answererUid: answererUid(), at: Date.now() }),
-      )
-    },
-    judge(correct) {
-      setRoom(judgeGuess(room, { by: me, correct, at: Date.now() }, deps))
-    },
-    showFilm() {
-      setRoom(applyAction(room, { by: me, type: 'film', at: Date.now() }, deps))
-    },
-    leave() {},
-    claimHost() {
-      return false // demo mode has one real device; nothing to hand over
-    },
+
+    async leave() {},
+
     destroy() {
       destroyed = true
-      clearTimeout(timer)
+      timers.forEach((t) => clearTimeout(t))
+      timers.clear()
       listeners.clear()
     },
+
+    get authorUid() {
+      return authorUid(room)
+    },
   }
-
-  // ---- bots ---------------------------------------------------------------
-  /** Bots pick for whoever is on their left, so a round is never held up. */
-  function botsChoose(cards) {
-    if (!room || room.status !== 'choosing') return
-    let next = room
-    for (const uid of room.order) {
-      if (uid === me || next.players[uid]?.ready) continue
-      const target = targetFor(next.order, uid)
-      if (!target) continue
-      const taken = Object.values(next.secrets ?? {}).map((x) => x?.actor).filter(Boolean)
-      const pick = randomIdentity(cards, taken)
-      if (!pick) continue
-      next = {
-        ...next,
-        secrets: { ...next.secrets, [target]: pick },
-        players: { ...next.players, [uid]: { ...next.players[uid], ready: true } },
-      }
-    }
-    setRoom(next)
-  }
-
-  function schedule() {
-    clearTimeout(timer)
-    if (destroyed || !room || room.status !== 'playing') return
-
-    const pending = room.turn.pending
-    // A bot owes an answer.
-    if (pending && pending.answererUid !== me) {
-      timer = setTimeout(() => botAnswers(pending), speed * 0.7)
-      return
-    }
-    if (pending) return // waiting on the human
-
-    const uid = activeUid()
-    if (!uid || uid === me) return // the human's move
-    timer = setTimeout(botActs, speed)
-  }
-
-  function botAnswers(pending) {
-    if (destroyed || room?.turn?.pending !== pending) return
-
-    if (pending.type === 'guess') {
-      // The judge can see the card, so this ruling is honest.
-      const card = room.secrets[pending.askerUid]
-      const correct =
-        String(pending.guess).trim().toLowerCase() === String(card?.actor).toLowerCase()
-      setRoom(judgeGuess(room, { by: pending.answererUid, correct, at: Date.now() }, deps))
-      return
-    }
-
-    const truth = typeof pending.truth === 'boolean' ? pending.truth : Math.random() < 0.45
-    setRoom(answerPending(room, { by: pending.answererUid, answer: truth ? 'yes' : 'no', at: Date.now() }, deps))
-  }
-
-  const BOT_LINES = [
-    'anyone got a clue?',
-    'this one is hard 😅',
-    'I think I know it',
-    'ask about the films',
-    'no way, really?',
-    'ok one more question',
-  ]
-
-  function maybeBotChats() {
-    if (destroyed || !room || room.status !== 'playing') return
-    if (Math.random() > 0.22) return
-    const bots = room.order.filter((u) => u !== me)
-    const uid = bots[Math.floor(Math.random() * bots.length)]
-    const msg = chatMessage({
-      uid,
-      name: room.players[uid]?.name ?? '',
-      text: BOT_LINES[Math.floor(Math.random() * BOT_LINES.length)],
-      at: Date.now(),
-    })
-    if (msg) setRoom({ ...room, chat: [...(room.chat ?? []), msg] })
-  }
-
-  function botActs() {
-    maybeBotChats()
-    if (destroyed || room?.status !== 'playing') return
-    const uid = activeUid()
-    if (!uid || uid === me) return
-
-    const card = room.secrets[uid]
-    const p = progressFor(room.progress, uid)
-    const deck = cards()
-
-    // The longer a bot has been going, the likelier it commits to a guess.
-    const guessOdds = Math.min(0.55, 0.05 + p.turns * 0.12)
-    if (p.turns >= 2 && Math.random() < guessOdds) {
-      const right = Math.random() < 0.65
-      const wrong = deck[Math.floor(Math.random() * deck.length)].n
-      setRoom(
-        proposeGuess(room, {
-          by: uid,
-          guess: right ? card.actor : wrong,
-          answererUid: room.order[answererSeat(room.order, room.turn.seat)],
-          at: Date.now(),
-        }),
-      )
-      return
-    }
-
-    if (p.filmsShown < card.films.length && Math.random() < 0.18) {
-      setRoom(applyAction(room, { by: uid, type: 'film', at: Date.now() }, deps))
-      return
-    }
-
-    const tpl = TEMPLATES[Math.floor(Math.random() * TEMPLATES.length)]
-    const { question, truth } = tpl.build({ n: card.actor, f: card.films }, deck)
-    const next = askQuestion(room, {
-      by: uid,
-      question,
-      answererUid: room.order[answererSeat(room.order, room.turn.seat)],
-      at: Date.now(),
-    })
-    // Carry the known truth alongside the pending question so whoever answers
-    // it — bot or human — is answering the same fact.
-    next.turn.pending.truth = truth
-    setRoom(next)
-  }
-
-  return api
 }
+
+export { MOCK_ANSWER, RoomError }

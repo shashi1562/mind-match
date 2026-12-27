@@ -19,8 +19,8 @@ ROOT="$ROOT" node -e "
 "
 echo
 echo "NOTE: a rules deploy replaces the WHOLE project ruleset."
-echo "rooms/ and groupRooms/ above are CineGuess's and are carried forward"
-echo "unchanged, so publishing this will not break it."
+echo "rooms/ and groupRooms/ are CineGuess's and whoamiRooms/ is Who Am I's."
+echo "They are carried forward unchanged, so publishing this will not break them."
 echo
 
 if [ "${DRY_RUN:-}" = "1" ]; then
