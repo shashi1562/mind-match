@@ -1,12 +1,18 @@
 import { describe, it, expect } from 'vitest'
 import {
-  POINTS_PER_MATCH,
+  MAX_WORDS,
+  POINTS,
+  answerProblem,
+  caughtCount,
   cleanAnswer,
   creatorFor,
   groupAnswers,
   isAnswered,
+  isValidAnswer,
   normalise,
+  roundBreakdown,
   scoreRound,
+  wordCount,
 } from '../src/lib/match.js'
 
 const order = ['rahul', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7']
@@ -43,79 +49,145 @@ describe('normalise', () => {
 })
 
 describe('the worked example from the rules', () => {
-  // Rahul asks for a superhero and answers Spider-Man. Five others agree,
-  // two say Hulk, one goes it alone.
+  // Shashi asks for something you drink from and answers Bottle. Four others
+  // walk into it, three say something else.
   const answers = {
-    rahul: { text: 'Spider-Man' },
-    p1: { text: 'spiderman' },
-    p2: { text: 'SPIDER MAN' },
-    p3: { text: 'Spider-man' },
-    p4: { text: 'the spiderman' },
-    p5: { text: 'Spiderman' },
-    p6: { text: 'Hulk' },
-    p7: { text: 'Batman' },
+    shashi: { text: 'Bottle' },
+    p1: { text: 'bottle' },
+    p2: { text: 'BOTTLE' },
+    p3: { text: 'Bottle' },
+    p4: { text: 'the bottle' },
+    p5: { text: 'Cup' },
+    p6: { text: 'cup' },
+    p7: { text: 'Glass' },
   }
-  const opts = { order, creatorUid: 'rahul' }
+  const order = ['shashi', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7']
+  const opts = { order, creatorUid: 'shashi' }
 
-  it('pays the author 2 for each player who matched', () => {
-    expect(scoreRound(answers, opts).rahul).toBe(10)
+  it('counts who the author caught', () => {
+    expect(caughtCount(answers, opts)).toBe(4)
   })
 
-  it('pays a pair 2 each', () => {
-    const two = { ...answers, p7: { text: 'hulk' } }
-    const s = scoreRound(two, opts)
-    expect(s.p6).toBe(2)
-    expect(s.p7).toBe(2)
+  it('pays the author 1 for asking plus 1 a head', () => {
+    expect(scoreRound(answers, opts).shashi).toBe(5)
   })
 
-  it('pays a lone answer nothing', () => {
-    expect(scoreRound(answers, opts).p7).toBe(0)
-  })
-
-  it('pays everyone in the big group the same as the author', () => {
+  it('pays nothing to everybody who said the same thing', () => {
     const s = scoreRound(answers, opts)
-    for (const uid of ['p1', 'p2', 'p3', 'p4', 'p5']) expect(s[uid]).toBe(10)
+    for (const uid of ['p1', 'p2', 'p3', 'p4']) expect(s[uid]).toBe(0)
   })
 
-  it('labels the group with the author spelling', () => {
-    expect(groupAnswers(answers, opts)[0].label).toBe('Spider-Man')
+  it('pays 1 to everybody who said something else', () => {
+    const s = scoreRound(answers, opts)
+    for (const uid of ['p5', 'p6', 'p7']) expect(s[uid]).toBe(1)
   })
 
-  it('puts the biggest group first', () => {
-    const g = groupAnswers({ ...answers, p7: { text: 'hulk' } }, opts)
-    expect(g.map((x) => x.size)).toEqual([6, 2])
+  it('pays the same 1 whether or not the dodgers matched each other', () => {
+    // p5 and p6 both said cup; p7 was alone. All three get the same.
+    const s = scoreRound(answers, opts)
+    expect(s.p5).toBe(s.p7)
+  })
+
+  it('still labels the author group with their spelling', () => {
+    expect(groupAnswers(answers, opts)[0].label).toBe('Bottle')
+  })
+
+  it('puts the author group first so the reveal reads top-down', () => {
+    expect(groupAnswers(answers, opts)[0].withCreator).toBe(true)
   })
 })
 
 describe('scoreRound', () => {
   const three = ['a', 'b', 'c']
+  const opts = { order: three, creatorUid: 'a' }
 
   it('gives everybody an entry, including those who never answered', () => {
-    const s = scoreRound({ a: { text: 'x' } }, { order: three, creatorUid: 'a' })
-    expect(s).toEqual({ a: 0, b: 0, c: 0 })
+    const s = scoreRound({ a: { text: 'x' } }, opts)
+    expect(s).toEqual({ a: 1, b: 0, c: 0 })
   })
 
-  it('scores a whole-table match', () => {
+  it('still pays the asking point when nobody is caught', () => {
+    const s = scoreRound({ a: { text: 'x' }, b: { text: 'y' }, c: { text: 'z' } }, opts)
+    expect(s).toEqual({ a: POINTS.ASK, b: 1, c: 1 })
+  })
+
+  it('pays the author off a whole table that walked in', () => {
     const all = { a: { text: 'x' }, b: { text: 'X' }, c: { text: ' x ' } }
-    expect(scoreRound(all, { order: three, creatorUid: 'a' })).toEqual({ a: 4, b: 4, c: 4 })
+    expect(scoreRound(all, opts)).toEqual({ a: 3, b: 0, c: 0 })
   })
 
-  it('never pays for matching yourself', () => {
-    const s = scoreRound({ a: { text: 'x' } }, { order: three, creatorUid: 'a' })
-    expect(s.a).toBe(0)
+  it('never pays the author for their own answer', () => {
+    expect(scoreRound({ a: { text: 'x' } }, opts).a).toBe(POINTS.ASK)
   })
 
-  it('is worth 2 a head', () => {
-    const pair = { a: { text: 'x' }, b: { text: 'x' } }
-    expect(scoreRound(pair, { order: three, creatorUid: 'a' }).a).toBe(POINTS_PER_MATCH)
+  it('pays nothing to a player who never answered', () => {
+    const s = scoreRound({ a: { text: 'x' }, b: { text: '  ' }, c: { text: 'z' } }, opts)
+    expect(s.b).toBe(0)
+    expect(s.c).toBe(1)
   })
 
-  it('ignores a blank answer rather than grouping the blanks together', () => {
-    const s = scoreRound(
-      { a: { text: '' }, b: { text: '  ' }, c: { text: 'x' } },
-      { order: three, creatorUid: 'a' },
-    )
-    expect(s).toEqual({ a: 0, b: 0, c: 0 })
+  it('treats a near-miss spelling as a dodge, not a catch', () => {
+    const s = scoreRound({ a: { text: 'spiderman' }, b: { text: 'spidey' } }, opts)
+    expect(s.b).toBe(1)
+    expect(s.a).toBe(POINTS.ASK)
+  })
+
+  it('treats punctuation and case as a catch', () => {
+    const s = scoreRound({ a: { text: 'Spider-Man' }, b: { text: 'spider man' } }, opts)
+    expect(s.b).toBe(0)
+    expect(s.a).toBe(2)
+  })
+})
+
+describe('roundBreakdown', () => {
+  const order = ['a', 'b', 'c', 'd']
+  const players = { a: { name: 'Ann' }, b: { name: 'Bo' }, c: { name: 'Cy' }, d: { name: 'Di' } }
+  const answers = { a: { text: 'Bottle' }, b: { text: 'bottle' }, c: { text: 'Cup' } }
+  const rows = roundBreakdown(answers, { order, creatorUid: 'a', players })
+
+  it('returns a row per player, in seat order', () => {
+    expect(rows.map((r) => r.name)).toEqual(['Ann', 'Bo', 'Cy', 'Di'])
+  })
+
+  it('marks the author, the caught and the silent', () => {
+    expect(rows[0]).toMatchObject({ isAuthor: true, caught: false, points: 2 })
+    expect(rows[1]).toMatchObject({ isAuthor: false, caught: true, points: 0 })
+    expect(rows[2]).toMatchObject({ caught: false, answered: true, points: 1 })
+    expect(rows[3]).toMatchObject({ answered: false, points: 0 })
+  })
+})
+
+describe('the one-or-two-word rule', () => {
+  it('counts words, not characters', () => {
+    expect(wordCount('Bottle')).toBe(1)
+    expect(wordCount('water bottle')).toBe(2)
+    expect(wordCount('  water   bottle  ')).toBe(2)
+    expect(wordCount('a water bottle')).toBe(3)
+  })
+
+  it('treats a hyphenated name as one word', () => {
+    expect(wordCount('Spider-Man')).toBe(1)
+    expect(isValidAnswer('Spider-Man')).toBe(true)
+  })
+
+  it('accepts one and two words', () => {
+    expect(isValidAnswer('Bottle')).toBe(true)
+    expect(isValidAnswer('water bottle')).toBe(true)
+    expect(MAX_WORDS).toBe(2)
+  })
+
+  it('refuses three or more, and says how many there were', () => {
+    expect(isValidAnswer('a water bottle')).toBe(false)
+    expect(answerProblem('a water bottle')).toMatch(/One or two words only/)
+    expect(answerProblem('a water bottle')).toMatch(/3/)
+  })
+
+  it('refuses a blank with a different message', () => {
+    expect(answerProblem('   ')).toMatch(/Type an answer/)
+  })
+
+  it('passes a valid answer with no complaint', () => {
+    expect(answerProblem('Bottle')).toBe(null)
   })
 })
 

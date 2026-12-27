@@ -11,8 +11,8 @@ const fan = ['fan-a', 'fan-b', 'fan-c', 'fan-d', 'fan-e']
 
 const features = [
   { icon: 'bulb', tone: 'bg-tangerine', t: 'One asks', d: 'a question, and answers it' },
-  { icon: 'chat', tone: 'bg-sky', t: 'All answer', d: 'blind, on their own phone' },
-  { icon: 'users', tone: 'bg-grass', t: 'Matches pay', d: '2 points a head' },
+  { icon: 'chat', tone: 'bg-sky', t: 'All answer', d: 'blind, in one or two words' },
+  { icon: 'users', tone: 'bg-grass', t: 'Dodge it', d: 'match them and score nothing' },
 ]
 
 const canStart = computed(() => room.myName.trim().length >= 2)
@@ -35,7 +35,7 @@ const canStart = computed(() => room.myName.trim().length >= 2)
         class="mt-3 inline-block rounded-full bg-coral px-5 py-1.5 shadow-[0_4px_0_theme(colors.coral.deep)]"
       >
         <span class="font-display text-sm font-semibold uppercase tracking-wide text-white">
-          Think the same thing
+          Don't say what they said
         </span>
       </div>
 
@@ -169,28 +169,29 @@ const canStart = computed(() => room.myName.trim().length >= 2)
           One round, scored
         </p>
         <p class="mt-1 font-display text-lg font-bold text-white">
-          “Name a popular superhero.”
+          Shashi asks “Name something you drink from”
         </p>
+        <p class="mt-0.5 font-display text-sm font-bold text-sunny">and writes: Bottle</p>
       </div>
       <ul class="divide-y divide-surface-sink">
         <li class="flex items-center gap-3 px-5 py-3">
-          <span class="pill bg-grass text-white">6</span>
-          <span class="flex-1 font-display font-bold text-ink">Spider-Man</span>
-          <span class="font-display font-bold text-grass-deep">+10</span>
-        </li>
-        <li class="flex items-center gap-3 px-5 py-3">
-          <span class="pill bg-sky text-white">2</span>
-          <span class="flex-1 font-display font-bold text-ink">Hulk</span>
-          <span class="font-display font-bold text-sky-deep">+2</span>
-        </li>
-        <li class="flex items-center gap-3 px-5 py-3">
-          <span class="pill bg-ink-faint text-white">1</span>
-          <span class="flex-1 font-display font-bold text-ink-faint">Batman</span>
+          <span class="pill bg-coral text-white">4</span>
+          <span class="flex-1 font-display font-bold text-ink">also said Bottle</span>
           <span class="font-display font-bold text-ink-faint">0</span>
+        </li>
+        <li class="flex items-center gap-3 px-5 py-3">
+          <span class="pill bg-grass text-white">3</span>
+          <span class="flex-1 font-display font-bold text-ink">said anything else</span>
+          <span class="font-display font-bold text-grass-deep">+1</span>
+        </li>
+        <li class="flex items-center gap-3 bg-sunny/20 px-5 py-3">
+          <span class="pill bg-sunny text-ink">★</span>
+          <span class="flex-1 font-display font-bold text-ink">Shashi, for catching 4</span>
+          <span class="font-display font-bold text-ink">+5</span>
         </li>
       </ul>
       <p class="bg-surface px-5 py-2.5 text-center text-xs font-semibold text-ink-soft">
-        2 points for every other player who said what you said
+        The asker wants to be guessed. Everybody else wants to dodge.
       </p>
     </div>
   </div>

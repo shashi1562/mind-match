@@ -3,12 +3,11 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRoomStore } from '../../stores/room.js'
 import PopButton from '../../components/PopButton.vue'
 import PlayerAvatar from '../../components/PlayerAvatar.vue'
-import AnswerGroups from '../../components/AnswerGroups.vue'
+import RoundBreakdown from '../../components/RoundBreakdown.vue'
 import Icon from '../../components/Icon.vue'
 
 const room = useRoomStore()
 
-const myName = computed(() => room.players[room.me]?.name ?? '')
 const chatBox = ref(null)
 
 const TABS = [
@@ -63,8 +62,9 @@ watch(
             Write a question
           </h2>
           <p class="mt-1 text-sm leading-snug text-ink-soft">
-            Then answer it yourself. You score 2 points for every player who lands on the same
-            answer as you — so pick the one most of the room will think of.
+            Then answer it yourself. You get 1 point for asking, and 1 more for every player
+            who lands on the same answer as you — so pick the one most of the room will
+            think of.
           </p>
 
           <label class="mt-4 block">
@@ -87,18 +87,37 @@ watch(
           </button>
 
           <label class="mt-4 block">
-            <span class="font-display text-sm font-semibold text-ink-soft">
-              Your answer <span class="text-ink-faint">— kept secret until the reveal</span>
+            <span class="flex items-baseline justify-between gap-2">
+              <span class="font-display text-sm font-semibold text-ink-soft">
+                Your answer <span class="text-ink-faint">— secret until the reveal</span>
+              </span>
+              <span
+                class="font-display text-xs font-bold"
+                :class="room.authorAnswerProblem ? 'text-coral' : 'text-ink-faint'"
+              >
+                {{ room.authorAnswerWords }}/{{ room.maxWords }} words
+              </span>
             </span>
             <input
               v-model="room.authorAnswerDraft"
               type="text"
               :maxlength="room.maxAnswer"
               spellcheck="false"
-              placeholder="Spider-Man"
-              class="mt-1.5 h-12 w-full rounded-2xl border-2 border-surface-sink bg-surface px-4 font-body text-base font-bold text-ink placeholder:font-normal placeholder:text-ink-faint focus:border-violet-500 focus:outline-none"
+              placeholder="Bottle"
+              class="mt-1.5 h-12 w-full rounded-2xl border-2 bg-surface px-4 font-body text-base font-bold text-ink placeholder:font-normal placeholder:text-ink-faint focus:outline-none"
+              :class="
+                room.authorAnswerProblem
+                  ? 'border-coral focus:border-coral'
+                  : 'border-surface-sink focus:border-violet-500'
+              "
               @keyup.enter="room.sendQuestion()"
             />
+            <span
+              class="mt-1 block font-display text-xs font-bold"
+              :class="room.authorAnswerProblem ? 'text-coral' : 'text-ink-faint'"
+            >
+              {{ room.authorAnswerProblem ?? 'One or two words only.' }}
+            </span>
           </label>
 
           <PopButton
@@ -146,25 +165,48 @@ watch(
           </h2>
 
           <template v-if="!room.hasAnswered">
-            <label class="mt-5 block">
-              <span class="font-display text-sm font-semibold text-ink-soft">Your answer</span>
+            <p class="mt-4 rounded-2xl bg-sunny/20 px-3 py-2 text-center text-xs font-bold text-ink">
+              Try NOT to say what {{ room.authorName }} said. Anything else scores you a point.
+            </p>
+
+            <label class="mt-3 block">
+              <span class="flex items-baseline justify-between gap-2">
+                <span class="font-display text-sm font-semibold text-ink-soft">Your answer</span>
+                <span
+                  class="font-display text-xs font-bold"
+                  :class="room.answerDraftProblem ? 'text-coral' : 'text-ink-faint'"
+                >
+                  {{ room.answerDraftWords }}/{{ room.maxWords }} words
+                </span>
+              </span>
               <input
                 v-model="room.answerDraft"
                 type="text"
                 :maxlength="room.maxAnswer"
                 spellcheck="false"
                 autofocus
-                placeholder="First thing that comes to mind"
-                class="mt-1.5 h-14 w-full rounded-2xl border-2 border-surface-sink bg-surface px-4 text-center font-display text-xl font-bold text-ink placeholder:font-body placeholder:text-base placeholder:font-normal placeholder:text-ink-faint focus:border-violet-500 focus:outline-none"
+                placeholder="One or two words"
+                class="mt-1.5 h-14 w-full rounded-2xl border-2 bg-surface px-4 text-center font-display text-xl font-bold text-ink placeholder:font-body placeholder:text-base placeholder:font-normal placeholder:text-ink-faint focus:outline-none"
+                :class="
+                  room.answerDraftProblem
+                    ? 'border-coral focus:border-coral'
+                    : 'border-surface-sink focus:border-violet-500'
+                "
                 @keyup.enter="room.sendAnswer()"
               />
+              <span
+                class="mt-1 block text-center font-display text-xs font-bold"
+                :class="room.answerDraftProblem ? 'text-coral' : 'text-ink-faint'"
+              >
+                {{ room.answerDraftProblem ?? 'One or two words only.' }}
+              </span>
             </label>
             <PopButton
               tone="grass"
               size="lg"
               block
-              class="mt-4"
-              :disabled="room.busy"
+              class="mt-3"
+              :disabled="room.busy || Boolean(room.answerDraftProblem)"
               @click="room.sendAnswer()"
             >
               <Icon name="check" :size="20" :stroke="3" /> Lock it in
@@ -248,19 +290,14 @@ watch(
               </p>
             </div>
 
-            <h3 class="mt-5 font-display text-base font-bold text-ink">How the room split</h3>
-            <AnswerGroups
-              class="mt-2.5"
-              :groups="room.groups"
-              :mine="myName"
+            <RoundBreakdown
+              class="mt-5"
+              :rows="room.breakdown"
+              :mine="room.me"
               :author-name="room.lastRound?.creatorName ?? room.authorName"
+              :author-answer="room.authorAnswer"
+              :caught="room.caughtCount"
             />
-            <p
-              v-if="room.lastRound?.missed"
-              class="mt-2.5 text-center text-xs font-semibold text-ink-faint"
-            >
-              {{ room.lastRound.missed }} didn't answer in time
-            </p>
           </div>
 
           <PopButton

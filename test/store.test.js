@@ -109,17 +109,37 @@ describe('the online store', () => {
     expect(room.canStart).toBe(true)
   })
 
-  it('builds the reveal groups from the history the host wrote', () => {
+  it('builds the reveal from the history the host wrote', () => {
     const entry = {
       roundNo: 2,
       question: 'Name a superhero.',
-      groups: [{ label: 'Spider-Man', size: 2, points: 2, withCreator: true, names: ['a', 'b'] }],
+      creatorName: 'Priya',
+      answer: 'Spider-Man',
+      caught: 1,
+      rows: [
+        { uid: 'u0', name: 'Rahul', answer: 'spiderman', answered: true, isAuthor: false, caught: true, points: 0 },
+        { uid: 'u1', name: 'Priya', answer: 'Spider-Man', answered: true, isAuthor: true, caught: false, points: 2 },
+        { uid: 'u2', name: 'Meera', answer: 'Hulk', answered: true, isAuthor: false, caught: false, points: 1 },
+      ],
       missed: 0,
     }
     room.onRoom(snap({ status: 'reveal', history: [entry], scores: { u1: 2 } }))
-    expect(room.groups).toHaveLength(1)
+    expect(room.breakdown).toHaveLength(3)
+    expect(room.authorAnswer).toBe('Spider-Man')
+    expect(room.caughtCount).toBe(1)
     expect(room.myRoundScore).toBe(2)
     expect(room.scoring).toBe(false)
+  })
+
+  it('warns about a too-long answer as it is typed, not after', () => {
+    room.onRoom(snap())
+    expect(room.answerDraftProblem).toBe(null) // nothing typed yet
+    room.answerDraft = 'bottle'
+    expect(room.answerDraftProblem).toBe(null)
+    expect(room.answerDraftWords).toBe(1)
+    room.answerDraft = 'a big red bus'
+    expect(room.answerDraftWords).toBe(4)
+    expect(room.answerDraftProblem).toMatch(/One or two words only/)
   })
 
   it('says it is still scoring until the host writes the round up', () => {
@@ -178,9 +198,22 @@ describe('the pass-and-play store', () => {
     game.submitAnswer()
 
     expect(game.phase).toBe('reveal')
-    expect(game.scores).toEqual({ 0: 2, 1: 2, 2: 0 })
-    expect(game.players.map((p) => p.score)).toEqual([2, 2, 0])
-    expect(game.groups[0]).toMatchObject({ label: 'Spider-Man', size: 2, points: 2 })
+    // Rahul asked and caught Priya; Meera dodged.
+    expect(game.scores).toEqual({ 0: 2, 1: 0, 2: 1 })
+    expect(game.players.map((p) => p.score)).toEqual([2, 0, 1])
+    expect(game.caughtCount).toBe(1)
+    expect(game.authorAnswer).toBe('Spider-Man')
+    expect(game.breakdown.map((r) => r.points)).toEqual([2, 0, 1])
+  })
+
+  it('refuses an answer of more than two words', () => {
+    game.start()
+    game.takeDevice()
+    game.questionDraft = 'Q?'
+    game.authorAnswerDraft = 'a big red bus'
+    game.submitQuestion()
+    expect(game.phase).toBe('write')
+    expect(game.error).toMatch(/One or two words only/)
   })
 
   it('passes the question to the next player each round', () => {

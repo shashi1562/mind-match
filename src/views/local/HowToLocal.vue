@@ -16,13 +16,13 @@ const steps = [
     icon: 'chat',
     tone: 'bg-sky',
     t: 'One writes, all answer',
-    d: 'Each round one player writes a question and their own answer. Everyone else then answers it in turn, without seeing the others.',
+    d: 'Each round one player writes a question and their own answer. Everyone else answers it in turn, one or two words, without seeing the others.',
   },
   {
     icon: 'users',
     tone: 'bg-grass',
-    t: 'Matches pay',
-    d: 'You score 2 points for every other player who gave the same answer as you — the question writer included.',
+    t: 'Dodge, or be caught',
+    d: 'Say something different from the author and you score 1. Say the same and you score nothing, and the author scores 1 off you. The author also gets 1 just for asking.',
   },
 ]
 </script>
@@ -50,8 +50,9 @@ const steps = [
       </ol>
 
       <p class="mt-4 rounded-2xl bg-surface px-3 py-2 text-xs leading-snug text-ink-soft">
-        Spelling is forgiven: <em>Spider-Man</em>, <em>spiderman</em> and <em>SPIDER MAN</em> all
-        count as the same answer.
+        Answers are <strong class="text-ink">one or two words</strong>, and spelling is
+        forgiven: <em>Spider-Man</em>, <em>spiderman</em> and <em>SPIDER MAN</em> all count as
+        the same answer.
       </p>
     </div>
 

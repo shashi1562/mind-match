@@ -1,7 +1,18 @@
 import { defineStore } from 'pinia'
 import { MAX_PLAYERS, MIN_PLAYERS, makePlayer, shuffle, standings, winners } from '../lib/game.js'
 import { DEFAULT_ROUNDS, ROUND_CHOICES } from '../lib/online.js'
-import { MAX_ANSWER, MAX_QUESTION, creatorFor, groupAnswers, isAnswered, scoreRound } from '../lib/match.js'
+import {
+  MAX_ANSWER,
+  MAX_QUESTION,
+  MAX_WORDS,
+  answerProblem,
+  caughtCount,
+  creatorFor,
+  isAnswered,
+  roundBreakdown,
+  scoreRound,
+  wordCount,
+} from '../lib/match.js'
 import { PROMPTS } from '../data/prompts.js'
 import { sfx, setMuted } from '../lib/feedback.js'
 
@@ -38,6 +49,7 @@ export const useGameStore = defineStore('game', {
     roundChoices: ROUND_CHOICES,
     maxQuestion: MAX_QUESTION,
     maxAnswer: MAX_ANSWER,
+    maxWords: MAX_WORDS,
     minPlayers: MIN_PLAYERS,
     maxPlayers: MAX_PLAYERS,
   }),
@@ -62,18 +74,25 @@ export const useGameStore = defineStore('game', {
     pending(s) {
       return this.order.map(Number).filter((i) => !isAnswered(s.answers[String(i)]?.text))
     },
-    groups(s) {
-      return groupAnswers(s.answers, {
+    /** A row per player for the reveal, same shape as the online game's. */
+    breakdown(s) {
+      return roundBreakdown(s.answers, {
         order: this.order,
         creatorUid: String(this.authorSeat),
-      }).map((g) => ({
-        label: g.label,
-        size: g.size,
-        points: (g.size - 1) * 2,
-        withCreator: g.withCreator,
-        names: g.uids.map((i) => s.players[Number(i)]?.name ?? ''),
-      }))
+        players: Object.fromEntries(s.players.map((p, i) => [String(i), p])),
+      })
     },
+    authorAnswer(s) {
+      return s.answers[String(this.authorSeat)]?.text ?? ''
+    },
+    caughtCount(s) {
+      return caughtCount(s.answers, { order: this.order, creatorUid: String(this.authorSeat) })
+    },
+    answerDraftWords: (s) => wordCount(s.answerDraft),
+    authorAnswerWords: (s) => wordCount(s.authorAnswerDraft),
+    answerDraftProblem: (s) => (s.answerDraft.trim() ? answerProblem(s.answerDraft) : null),
+    authorAnswerProblem: (s) =>
+      s.authorAnswerDraft.trim() ? answerProblem(s.authorAnswerDraft) : null,
     table(s) {
       return standings(s.players)
     },
@@ -188,7 +207,8 @@ export const useGameStore = defineStore('game', {
       const q = this.questionDraft.trim()
       const a = this.authorAnswerDraft.trim()
       if (!q) return this.flash('Type a question for the room.')
-      if (!isAnswered(a)) return this.flash('Type your own answer to it.')
+      const problem = answerProblem(a)
+      if (problem) return this.flash(a ? problem : 'Type your own answer to it.')
 
       this.question = q.slice(0, MAX_QUESTION)
       // The author's answer is an answer like any other, and scores the same.
@@ -201,7 +221,8 @@ export const useGameStore = defineStore('game', {
 
     submitAnswer() {
       const a = this.answerDraft.trim()
-      if (!isAnswered(a)) return this.flash('Type an answer first.')
+      const problem = answerProblem(a)
+      if (problem) return this.flash(problem)
       this.answers = {
         ...this.answers,
         [String(this.seat)]: { text: a.slice(0, MAX_ANSWER), at: Date.now() },

@@ -43,7 +43,7 @@ function playRound(room, question, answers) {
 
 describe('a whole game', () => {
   it('rotates the author, carries the score and finishes on the last round', () => {
-    // Round 1 — u0 asks. Three of four say Spider-Man.
+    // Round 1 — u0 asks Spider-Man. Two walk into it, one dodges.
     let r = startRoom(table())
     expect(r.round.creatorUid).toBe('u0')
     r = playRound(r, 'Name a superhero.', {
@@ -53,31 +53,33 @@ describe('a whole game', () => {
       u3: 'Hulk',
     })
     expect(r.status).toBe('reveal')
-    expect(r.scores).toEqual({ u0: 4, u1: 4, u2: 4, u3: 0 })
+    // u0: 1 for asking + 2 caught. The caught get nothing, the dodger gets 1.
+    expect(r.scores).toEqual({ u0: 3, u1: 0, u2: 0, u3: 1 })
 
-    // Round 2 — the question passes to u1. The table splits two and two.
+    // Round 2 — the question passes to u1, who catches only u0.
     r = advanceRound(r)
     expect(r.round.creatorUid).toBe('u1')
     r = playRound(r, 'Name a colour.', { u1: 'Blue', u0: 'blue', u2: 'Red', u3: 'red' })
-    expect(r.scores).toEqual({ u0: 2, u1: 2, u2: 2, u3: 2 })
-    expect(r.totals).toEqual({ u0: 6, u1: 6, u2: 6, u3: 2 })
+    expect(r.scores).toEqual({ u0: 0, u1: 2, u2: 1, u3: 1 })
+    expect(r.totals).toEqual({ u0: 3, u1: 2, u2: 1, u3: 2 })
 
-    // Round 3 — u2 asks, and everybody goes their own way.
+    // Round 3 — u2 asks and catches nobody, so everybody scores 1.
     r = advanceRound(r)
     expect(r.round.creatorUid).toBe('u2')
     r = playRound(r, 'Name a number.', { u2: 'one', u0: 'two', u1: 'three', u3: 'four' })
-    expect(r.scores).toEqual({ u0: 0, u1: 0, u2: 0, u3: 0 })
+    expect(r.scores).toEqual({ u0: 1, u1: 1, u2: 1, u3: 1 })
 
-    // Round 4 — the last. u3 asks, and the whole table agrees.
+    // Round 4 — the last. u3 asks and catches the whole table.
     r = advanceRound(r)
     expect(r.round.creatorUid).toBe('u3')
     r = playRound(r, 'Name a pet.', { u3: 'Dog', u0: 'dog', u1: 'a dog', u2: 'DOG' })
+    expect(r.scores).toEqual({ u0: 0, u1: 0, u2: 0, u3: 4 })
     expect(r.status).toBe('done')
-    expect(r.totals).toEqual({ u0: 12, u1: 12, u2: 12, u3: 8 })
+    expect(r.totals).toEqual({ u0: 4, u1: 3, u2: 2, u3: 7 })
 
     expect(r.history).toHaveLength(4)
-    expect(matchStandings(r).map((p) => p.name)).toEqual(['Rahul', 'Priya', 'Meera', 'Arjun'])
-    expect(winners(r).map((w) => w.uid)).toEqual(['u0', 'u1', 'u2'])
+    expect(matchStandings(r).map((p) => p.name)).toEqual(['Arjun', 'Rahul', 'Priya', 'Meera'])
+    expect(winners(r).map((w) => w.uid)).toEqual(['u3'])
   })
 
   it('comes back round to the first player when there are more rounds than seats', () => {
@@ -92,7 +94,7 @@ describe('a whole game', () => {
     expect(r.status).toBe('done')
   })
 
-  it('scores a round nobody answered as a round of zeroes', () => {
+  it('pays only the asking point when nobody answers', () => {
     const asked = submitQuestion(startRoom(table()), {
       by: 'u0',
       question: 'Q?',
@@ -100,8 +102,9 @@ describe('a whole game', () => {
       at: 1,
     })
     const r = closeRound(asked, { at: 9 })
-    expect(r.scores).toEqual({ u0: 0, u1: 0, u2: 0, u3: 0 })
+    expect(r.scores).toEqual({ u0: 1, u1: 0, u2: 0, u3: 0 })
     expect(r.history[0].missed).toBe(3)
+    expect(r.history[0].caught).toBe(0)
   })
 })
 
@@ -130,9 +133,11 @@ describe('the demo table', () => {
     expect(room.status).toBe('reveal')
     expect(t.everyoneAnswered()).toBe(true)
 
-    // Everybody scored something or nothing, but the totals exist and the
-    // round is recorded.
+    // However the bots fell, the author always has at least the asking point
+    // and nobody can go negative.
     expect(Object.keys(room.totals)).toHaveLength(4)
+    expect(room.totals.me).toBeGreaterThanOrEqual(1)
+    expect(Object.values(room.totals).every((n) => n >= 0)).toBe(true)
     expect(room.history).toHaveLength(1)
     expect(room.history[0].question).toBe('Name a superhero.')
 

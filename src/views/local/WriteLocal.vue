@@ -16,8 +16,8 @@ const game = useGameStore()
         Write a question
       </h1>
       <p class="mt-1 text-sm leading-snug text-ink-soft">
-        Then answer it yourself. You score 2 points for every player who lands on the same answer
-        as you — so pick the one most of the room will think of.
+        Then answer it yourself. You get 1 point for asking, and 1 more for every player who
+        lands on the same answer as you — so pick the one most of the room will think of.
       </p>
 
       <label class="mt-4 block">
@@ -40,18 +40,37 @@ const game = useGameStore()
       </button>
 
       <label class="mt-4 block">
-        <span class="font-display text-sm font-semibold text-ink-soft">
-          Your answer <span class="text-ink-faint">— secret until the reveal</span>
+        <span class="flex items-baseline justify-between gap-2">
+          <span class="font-display text-sm font-semibold text-ink-soft">
+            Your answer <span class="text-ink-faint">— secret until the reveal</span>
+          </span>
+          <span
+            class="font-display text-xs font-bold"
+            :class="game.authorAnswerProblem ? 'text-coral' : 'text-ink-faint'"
+          >
+            {{ game.authorAnswerWords }}/{{ game.maxWords }} words
+          </span>
         </span>
         <input
           v-model="game.authorAnswerDraft"
           type="text"
           :maxlength="game.maxAnswer"
           spellcheck="false"
-          placeholder="Spider-Man"
-          class="mt-1.5 h-12 w-full rounded-2xl border-2 border-surface-sink bg-surface px-4 font-body text-base font-bold text-ink placeholder:font-normal placeholder:text-ink-faint focus:border-violet-500 focus:outline-none"
+          placeholder="Bottle"
+          class="mt-1.5 h-12 w-full rounded-2xl border-2 bg-surface px-4 font-body text-base font-bold text-ink placeholder:font-normal placeholder:text-ink-faint focus:outline-none"
+          :class="
+            game.authorAnswerProblem
+              ? 'border-coral focus:border-coral'
+              : 'border-surface-sink focus:border-violet-500'
+          "
           @keyup.enter="game.submitQuestion()"
         />
+        <span
+          class="mt-1 block font-display text-xs font-bold"
+          :class="game.authorAnswerProblem ? 'text-coral' : 'text-ink-faint'"
+        >
+          {{ game.authorAnswerProblem ?? 'One or two words only.' }}
+        </span>
       </label>
 
       <PopButton tone="grass" size="lg" block class="mt-4" @click="game.submitQuestion()">

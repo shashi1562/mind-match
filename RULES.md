@@ -1,7 +1,7 @@
 # Mind Match — complete rules
 
-A party game for **3–8 players**. You do not score for being right. You score
-for thinking the same thing as everybody else.
+A party game for **3–8 players**. One of you sets a trap each round. Everybody
+else tries to walk around it.
 
 Two ways to play, and the rules below are the same for both:
 
@@ -50,8 +50,11 @@ If nothing comes to mind, **Give me one** offers a prompt.
 ### Step two — everybody answers
 
 The question goes up on every panel at once. Everyone else types an answer and
-locks it in. You cannot change it once it is in, and you cannot see what
-anybody else has put.
+locks it in. **Answers are one or two words. Three or more is refused**, and
+the box tells you so as you type.
+
+You are trying **not** to say what the author said. You cannot see what anybody
+else has put, and you cannot change your answer once it is in.
 
 The screen shows **how many** have answered and **who** is still thinking —
 never *what* anybody said.
@@ -62,59 +65,75 @@ host can also **call time** on a straggler.
 
 ### Step three — the reveal
 
-Every answer is shown, gathered into groups of people who said the same thing,
-biggest group first. The author's answer is marked with a ★.
+The author's answer is shown first, with how many of the room walked into it.
+Then every player, what they said, and what it paid them.
 
 ---
 
 ## 3. Scoring
 
-One rule, and it applies to everybody including the author:
+Three lines, and they cover everybody:
 
-> **You score 2 points for every *other* player who gave the same answer as you.**
+| | |
+| --- | --- |
+| **The author** | **1** for asking, plus **1** for every player they caught |
+| **Caught** — you said what the author said | **0** |
+| **Got away** — you said anything else | **1** |
 
-So a group of *n* people pays **2 × (n − 1)** points to each person in it. An
-answer nobody else gave is worth nothing. You are never scored against the
-author; you are scored against the room.
+A player who never answered scores **0**: they did not get away with anything,
+they just were not there.
+
+The author's point for asking stands whether or not they catch anybody, so
+writing a question is never worth nothing.
+
+Note what is *not* here: matching another **player** pays you nothing. Only the
+author's answer matters. Three people landing on "cup" together is funny, but
+all three score exactly the same 1 point they would have scored alone.
 
 ### Worked example
 
-Rahul writes *"Name a popular superhero"* and answers **Spider-Man**. Eight are
-playing, Rahul included.
+Shashi writes *"Name something you drink from"* and answers **Bottle**. Eight
+are playing, so seven others answer.
 
 | Answer | Who | Each scores |
 | --- | --- | --- |
-| Spider-Man ★ | Rahul and 5 others — **6 people** | **+10** |
-| Hulk | 2 people | **+2** |
-| Batman | 1 person | **0** |
+| Bottle ★ | 4 players | **0** |
+| Cup | 2 players | **+1** |
+| Glass | 1 player | **+1** |
+| — | **Shashi**: 1 for asking + 4 caught | **+5** |
 
-Rahul matched five people, so he scores 5 × 2 = **10**. So does everybody else
-in that group — they each matched five people too (the four others plus
-Rahul). The Hulk pair matched one person each, so **2** apiece. The lone
-Batman matched nobody: **0**.
+The two who said "Cup" score 1 each — the same as the one who said "Glass".
+They matched each other, but that is worth nothing; all three dodged the
+author, and dodging is what pays.
 
 ### What counts as the same answer
 
 Case, spacing and punctuation are ignored, and a leading *the*, *a* or *an* is
-dropped. All of these are one answer:
+dropped. All of these are one answer, so you cannot dodge on a hyphen:
 
 > Spider-Man · spiderman · SPIDER MAN · spider_man · The Spider Man
 
 Spelling itself is left alone. **Spidey** is a different answer from
-**Spider-Man**, and **spidermen** is different again — guessing at what
-somebody meant is how you end up merging two answers the table meant to keep
-apart.
+**Spider-Man**, and counts as a dodge — guessing at what somebody meant is how
+you end up calling a genuine dodge a catch.
 
-A blank answer joins no group. Two people who both failed to answer have not
-matched each other.
+### The one-or-two-word rule
+
+Answers are capped at **two words**, for the author and the room alike. Without
+it the author could hide behind a sentence nobody could ever match, and win
+every round by default. "Spider-Man" is one word; "water bottle" is two; "a
+water bottle" is three and will be refused.
 
 ---
 
 ## 4. Winning
 
 Scores carry across every round. When the rounds run out, most points wins.
-Everyone tied at the top wins together. If nobody ever matched anybody, the
-game ends with no winner at all.
+Everyone tied at the top wins together.
+
+Because everybody takes a turn as author, the two halves of the game balance
+out: a round where you are read like a book costs you, and the round where you
+read the room pays you back.
 
 ---
 
@@ -127,9 +146,10 @@ and one obvious one**:
 - *"Name a planet with rings"* is alive — most say Saturn, and the few who say
   Uranus find each other.
 
-As the author you want the obvious answer, because you score off the size of
-your own group. As an answerer you want the obvious answer too. That is the
-tension: everybody is trying to be unoriginal on purpose.
+As the **author** you want the obvious answer — you score off everybody who
+thinks the same way you do. As an **answerer** you want the second-most
+obvious one: far enough from the author to dodge, but you only have two words
+to get there.
 
 ---
 
@@ -157,4 +177,4 @@ tap through only when the person it names is holding the phone. Nobody's
 answer is ever on screen while somebody else is typing.
 
 The order is: the author writes, then each other player answers in turn, then
-everybody looks at the reveal together.
+everybody looks at the reveal together. The same two-word limit applies.

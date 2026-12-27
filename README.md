@@ -4,15 +4,23 @@ A party game for 3–8 players, built with Vue 3, Pinia, Tailwind and Firebase
 Realtime Database.
 
 Each round one player writes a question **and their own answer to it**.
-Everyone else answers it blind. Then every answer is revealed at once, grouped
-by what people actually said — and **you score 2 points for every other player
-who gave the same answer as you**.
+Everyone else answers it blind, in one or two words, trying **not** to land on
+what the author wrote.
 
-You are not trying to be right. You are trying to be ordinary.
+| | |
+| --- | --- |
+| The author | **1** for asking, plus **1** per player they caught |
+| Caught — said what the author said | **0** |
+| Got away — said anything else | **1** |
 
-> Rahul asks *"Name a popular superhero"* and answers **Spider-Man**. Five
-> others say Spider-Man too, so all six of them score 10. Two say Hulk and
-> score 2 each. One says Batman and scores nothing.
+> Shashi asks *"Name something you drink from"* and answers **Bottle**. Four
+> of the seven others say Bottle too and score nothing, handing Shashi 4
+> points on top of his 1 for asking. The three who said Cup or Glass score 1
+> each.
+
+Matching another *player* pays nothing — only the author's answer matters. The
+author wants to be guessed; everybody else wants to dodge, and the question
+passes on every round so you play both sides.
 
 The full rules, including what counts as the same answer, are in
 **[RULES.md](RULES.md)**.
@@ -30,7 +38,7 @@ The full rules, including what counts as the same answer, are in
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 95 tests
+npm test           # 113 tests
 npm run build
 ```
 
@@ -44,7 +52,7 @@ is what makes the same code run a live room, a pass-and-play game and a test.
 
 | | |
 | --- | --- |
-| `src/lib/match.js` | Normalising answers and scoring them. The heart of the game. |
+| `src/lib/match.js` | Normalising answers, validating them, scoring them. The heart of the game. |
 | `src/lib/online.js` | The round reducer: snapshot in, next snapshot out. |
 | `src/lib/firebaseTransport.js` | The live room, over Realtime Database. |
 | `src/lib/mockTransport.js` | The same surface, backed by bots on this device. |

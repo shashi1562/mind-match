@@ -16,9 +16,21 @@ const game = useGameStore()
         {{ game.question }}
       </h1>
 
-      <label class="mt-5 block">
-        <span class="font-display text-sm font-semibold text-ink-soft">
-          {{ game.holderName }}'s answer
+      <p class="mt-4 rounded-2xl bg-sunny/20 px-3 py-2 text-center text-xs font-bold text-ink">
+        Try NOT to say what {{ game.authorName }} said. Anything else scores you a point.
+      </p>
+
+      <label class="mt-3 block">
+        <span class="flex items-baseline justify-between gap-2">
+          <span class="font-display text-sm font-semibold text-ink-soft">
+            {{ game.holderName }}'s answer
+          </span>
+          <span
+            class="font-display text-xs font-bold"
+            :class="game.answerDraftProblem ? 'text-coral' : 'text-ink-faint'"
+          >
+            {{ game.answerDraftWords }}/{{ game.maxWords }} words
+          </span>
         </span>
         <input
           v-model="game.answerDraft"
@@ -26,13 +38,31 @@ const game = useGameStore()
           :maxlength="game.maxAnswer"
           spellcheck="false"
           autofocus
-          placeholder="First thing that comes to mind"
-          class="mt-1.5 h-14 w-full rounded-2xl border-2 border-surface-sink bg-surface px-4 text-center font-display text-xl font-bold text-ink placeholder:font-body placeholder:text-base placeholder:font-normal placeholder:text-ink-faint focus:border-violet-500 focus:outline-none"
+          placeholder="One or two words"
+          class="mt-1.5 h-14 w-full rounded-2xl border-2 bg-surface px-4 text-center font-display text-xl font-bold text-ink placeholder:font-body placeholder:text-base placeholder:font-normal placeholder:text-ink-faint focus:outline-none"
+          :class="
+            game.answerDraftProblem
+              ? 'border-coral focus:border-coral'
+              : 'border-surface-sink focus:border-violet-500'
+          "
           @keyup.enter="game.submitAnswer()"
         />
+        <span
+          class="mt-1 block text-center font-display text-xs font-bold"
+          :class="game.answerDraftProblem ? 'text-coral' : 'text-ink-faint'"
+        >
+          {{ game.answerDraftProblem ?? 'One or two words only.' }}
+        </span>
       </label>
 
-      <PopButton tone="grass" size="lg" block class="mt-4" @click="game.submitAnswer()">
+      <PopButton
+        tone="grass"
+        size="lg"
+        block
+        class="mt-3"
+        :disabled="Boolean(game.answerDraftProblem)"
+        @click="game.submitAnswer()"
+      >
         <Icon name="check" :size="20" :stroke="3" /> Lock it in
       </PopButton>
 

@@ -80,6 +80,15 @@ describe('writing the question', () => {
     )
   })
 
+  it('holds the author to the same one-or-two-word rule', () => {
+    expect(() =>
+      submitQuestion(writing, { by: 'a', question: 'Q?', answer: 'a very long answer' }),
+    ).toThrow(/One or two words only/)
+    expect(submitQuestion(writing, { by: 'a', question: 'Q?', answer: 'water bottle' }).status).toBe(
+      'answering',
+    )
+  })
+
   it('cannot be submitted twice', () => {
     expect(() => ask(ask(writing))).toThrow(/already out/)
   })
@@ -113,6 +122,13 @@ describe('answering', () => {
     expect(() => submitAnswer(open, { by: 'b', text: '   ' })).toThrow(/Type an answer/)
   })
 
+  it('refuses more than two words', () => {
+    expect(() => submitAnswer(open, { by: 'b', text: 'a big red bus' })).toThrow(
+      /One or two words only/,
+    )
+    expect(submitAnswer(open, { by: 'b', text: 'red bus' }).round.answers.b.text).toBe('red bus')
+  })
+
   it('refuses somebody who is not in the room', () => {
     expect(() => submitAnswer(open, { by: 'z', text: 'x' })).toThrow(/not in this room/)
   })
@@ -127,17 +143,26 @@ describe('answering', () => {
 })
 
 describe('closing a round', () => {
+  // u0 asks and answers Spider-Man. b walks into it, c dodges.
   const played = submitAnswer(
     submitAnswer(ask(startRoom(room())), { by: 'b', text: 'spiderman' }),
     { by: 'c', text: 'Hulk' },
   )
 
-  it('pays the matching pair and not the loner', () => {
-    expect(played.scores).toEqual({ a: 2, b: 2, c: 0 })
+  it('pays the author for asking and for the one they caught', () => {
+    expect(played.scores.a).toBe(2)
+  })
+
+  it('pays nothing to the player who said the same thing', () => {
+    expect(played.scores.b).toBe(0)
+  })
+
+  it('pays 1 to the player who said something else', () => {
+    expect(played.scores.c).toBe(1)
   })
 
   it('moves the totals on', () => {
-    expect(played.totals).toEqual({ a: 2, b: 2, c: 0 })
+    expect(played.totals).toEqual({ a: 2, b: 0, c: 1 })
   })
 
   it('adds the totals up across rounds', () => {
@@ -145,18 +170,31 @@ describe('closing a round', () => {
     expect(second.totals.a).toBe(4)
   })
 
-  it('writes the round into the history with its groups', () => {
+  it('writes the round into the history with a row per player', () => {
     const [entry] = played.history
     expect(entry.question).toBe('Name a superhero.')
     expect(entry.creatorName).toBe('Rahul')
-    expect(entry.groups[0]).toMatchObject({ label: 'Spider-Man', size: 2, points: 2 })
-    expect(entry.groups[1]).toMatchObject({ label: 'Hulk', size: 1, points: 0 })
+    expect(entry.answer).toBe('Spider-Man')
+    expect(entry.caught).toBe(1)
+    expect(entry.rows.map((r) => [r.name, r.points])).toEqual([
+      ['Rahul', 2],
+      ['Priya', 0],
+      ['Meera', 1],
+    ])
+    expect(entry.rows[1].caught).toBe(true)
+    expect(entry.rows[2].caught).toBe(false)
   })
 
-  it('counts who never answered', () => {
+  it('still records the groups, for the fun of seeing them', () => {
+    const [entry] = played.history
+    expect(entry.groups[0]).toMatchObject({ label: 'Spider-Man', size: 2, withCreator: true })
+  })
+
+  it('pays the author the asking point even when nobody answers', () => {
     const r = closeRound(ask(startRoom(room())))
     expect(r.history[0].missed).toBe(2)
-    expect(r.scores).toEqual({ a: 0, b: 0, c: 0 })
+    expect(r.history[0].caught).toBe(0)
+    expect(r.scores).toEqual({ a: 1, b: 0, c: 0 })
   })
 
   it('finishes the game on the last round rather than revealing', () => {

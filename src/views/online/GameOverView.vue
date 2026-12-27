@@ -63,16 +63,17 @@ const PLACE = ['bg-sunny text-ink', 'bg-surface-sink text-ink', 'bg-tangerine/30
         <li v-for="h in room.history" :key="h.roundNo" class="rounded-3xl bg-surface p-3">
           <p class="font-display text-sm font-bold leading-snug text-ink">{{ h.question }}</p>
           <p class="mt-0.5 text-xs font-semibold text-ink-faint">
-            {{ h.creatorName }} · answered {{ h.answer }}
+            {{ h.creatorName }} said <strong class="text-ink-soft">{{ h.answer }}</strong>
+            · caught {{ h.caught ?? 0 }}
           </p>
           <div class="mt-2 flex flex-wrap gap-1.5">
             <span
-              v-for="(g, i) in h.groups"
+              v-for="(r, i) in (h.rows ?? []).filter((x) => !x.isAuthor && x.answered)"
               :key="i"
               class="rounded-full px-2.5 py-0.5 text-xs font-bold"
-              :class="g.size > 1 ? 'bg-grass/15 text-grass-deep' : 'bg-white text-ink-faint'"
+              :class="r.caught ? 'bg-coral/15 text-coral-deep' : 'bg-grass/15 text-grass-deep'"
             >
-              {{ g.label }} ×{{ g.size }}
+              {{ r.answer }}
             </span>
           </div>
         </li>

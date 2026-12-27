@@ -6,9 +6,9 @@
  * the real one — only the network is pretend.
  *
  * The bots cannot read, so they cannot answer a question honestly. What they
- * can do is behave like a table: most of them reach for the obvious answer
- * and a couple go their own way, which is what makes the groups, and the
- * scoring, look like a real round.
+ * can do is behave like a table: a couple walk straight into the author's
+ * answer and the rest wander off, which is what makes a demo round score like
+ * a real one.
  */
 import {
   RoomError,
@@ -178,7 +178,7 @@ export function createMockTransport({
       room = submitQuestion(room, { by: me, question, answer, at: Date.now() })
       // The bots are answering a question they cannot read, so they need a
       // pool to draw from. Theirs starts with what the author said, which is
-      // what gives the author a group to match.
+      // what gives the author somebody to catch.
       room.pool = [answer, ...pick(BOT_ANSWERS).slice(1)]
       syncFlags()
       emit()

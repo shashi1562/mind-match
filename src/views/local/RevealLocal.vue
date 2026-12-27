@@ -1,7 +1,7 @@
 <script setup>
 import { useGameStore } from '../../stores/game.js'
 import PopButton from '../../components/PopButton.vue'
-import AnswerGroups from '../../components/AnswerGroups.vue'
+import RoundBreakdown from '../../components/RoundBreakdown.vue'
 import Icon from '../../components/Icon.vue'
 
 const game = useGameStore()
@@ -22,8 +22,13 @@ const game = useGameStore()
         {{ game.question }}
       </h2>
 
-      <h3 class="mt-5 font-display text-base font-bold text-ink">How the room split</h3>
-      <AnswerGroups class="mt-2.5" :groups="game.groups" :author-name="game.authorName" />
+      <RoundBreakdown
+        class="mt-5"
+        :rows="game.breakdown"
+        :author-name="game.authorName"
+        :author-answer="game.authorAnswer"
+        :caught="game.caughtCount"
+      />
     </div>
 
     <div class="card mt-3 p-4">

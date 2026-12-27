@@ -43,9 +43,15 @@ function room(over = {}) {
         creatorName: 'Rahul',
         question: 'Name a colour.',
         answer: 'Blue',
+        caught: 1,
+        rows: [
+          { uid: 'u0', name: 'Rahul', answer: 'Blue', answered: true, isAuthor: true, caught: false, points: 2 },
+          { uid: 'u1', name: 'Priya', answer: 'blue', answered: true, isAuthor: false, caught: true, points: 0 },
+          { uid: 'u2', name: 'Meera', answer: 'Red', answered: true, isAuthor: false, caught: false, points: 1 },
+        ],
         groups: [
-          { label: 'Blue', size: 2, points: 2, withCreator: true, names: ['Rahul', 'Priya'] },
-          { label: 'Red', size: 1, points: 0, withCreator: false, names: ['Meera'] },
+          { label: 'Blue', size: 2, withCreator: true, names: ['Rahul', 'Priya'] },
+          { label: 'Red', size: 1, withCreator: false, names: ['Meera'] },
         ],
         missed: 0,
         at: 1,
@@ -112,6 +118,7 @@ describe('every online screen mounts', () => {
     const w = await render('answer', room({ status: 'answering' }))
     expect(w.text()).toContain('Name a popular superhero.')
     expect(w.text()).toContain('Lock it in')
+    expect(w.text()).toContain('One or two words only.')
   })
 
   it('answering, once I am in', async () => {
@@ -123,9 +130,11 @@ describe('every online screen mounts', () => {
 
   it('the reveal', async () => {
     const w = await render('reveal', room({ status: 'reveal' }))
-    expect(w.text()).toContain('How the room split')
+    expect(w.text()).toContain('Rahul was thinking')
     expect(w.text()).toContain('Blue')
-    expect(w.text()).toContain('+4')
+    expect(w.text()).toContain('Caught 1 of 2')
+    expect(w.text()).toContain('Said the same thing')
+    expect(w.text()).toContain('Got away')
   })
 
   it('game over', async () => {
@@ -197,13 +206,14 @@ describe('every pass-and-play screen mounts', () => {
     game.answerDraft = 'Hulk'
     game.submitAnswer()
     await w.vm.$nextTick()
-    expect(w.text()).toContain('How the room split')
+    expect(w.text()).toContain('Rahul was thinking')
+    expect(w.text()).toContain('Caught 1 of 2')
 
     game.roundNo = game.rounds
     game.next()
     await w.vm.$nextTick()
-    // Rahul and Priya both matched, so the results screen calls the tie.
-    expect(w.text()).toContain('A tie!')
+    // Rahul caught Priya and outscores the table, so he wins outright.
+    expect(w.text()).toContain('Game over')
     expect(w.text()).toContain('Play again')
   })
 

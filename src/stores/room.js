@@ -14,7 +14,14 @@ import {
   matchStandings,
   winners,
 } from '../lib/online.js'
-import { MAX_ANSWER, MAX_QUESTION, groupAnswers, isAnswered } from '../lib/match.js'
+import {
+  MAX_ANSWER,
+  MAX_QUESTION,
+  MAX_WORDS,
+  answerProblem,
+  roundBreakdown,
+  wordCount,
+} from '../lib/match.js'
 import { PROMPTS } from '../data/prompts.js'
 import { shuffle } from '../lib/game.js'
 import { sfx, setMuted } from '../lib/feedback.js'
@@ -79,6 +86,7 @@ export const useRoomStore = defineStore('room', {
     needsRules: false,
     maxQuestion: MAX_QUESTION,
     maxAnswer: MAX_ANSWER,
+    maxWords: MAX_WORDS,
     roundChoices: ROUND_CHOICES,
     secondsChoices: ANSWER_SECONDS,
     minPlayers: MIN_PLAYERS,
@@ -136,23 +144,39 @@ export const useRoomStore = defineStore('room', {
     myRoundScore() {
       return this.roundScores[this.me] ?? 0
     },
-    /** Groups for the reveal, from raw answers when we have them. */
-    groups() {
+    /**
+     * A row per player for the reveal. The host writes it into the history;
+     * until that lands we work it out from the answers, which are readable
+     * by then anyway.
+     */
+    breakdown() {
       const entry = this.lastRound
-      if (entry?.groups?.length) return entry.groups
-      const answers = this.room?.round?.answers ?? {}
-      return groupAnswers(answers, { order: this.order, creatorUid: this.authorUid }).map((g) => ({
-        label: g.label,
-        size: g.size,
-        points: (g.size - 1) * 2,
-        withCreator: g.withCreator,
-        names: g.uids.map((uid) => this.players[uid]?.name ?? ''),
-      }))
+      if (entry?.rows?.length) return entry.rows
+      return roundBreakdown(this.room?.round?.answers ?? {}, {
+        order: this.order,
+        creatorUid: this.authorUid,
+        players: this.players,
+      })
+    },
+    authorAnswer() {
+      return this.lastRound?.answer ?? this.room?.round?.answers?.[this.authorUid]?.text ?? ''
+    },
+    caughtCount() {
+      const entry = this.lastRound
+      if (entry) return entry.caught ?? 0
+      return this.breakdown.filter((r) => r.caught).length
     },
     /** True between the status flipping to reveal and the host writing scores. */
     scoring() {
       return this.phase === 'reveal' && !this.lastRound
     },
+
+    /** Live validation, so the player is told before they tap, not after. */
+    answerDraftWords: (s) => wordCount(s.answerDraft),
+    authorAnswerWords: (s) => wordCount(s.authorAnswerDraft),
+    answerDraftProblem: (s) => (s.answerDraft.trim() ? answerProblem(s.answerDraft) : null),
+    authorAnswerProblem: (s) =>
+      s.authorAnswerDraft.trim() ? answerProblem(s.authorAnswerDraft) : null,
 
     matchTable: (s) => (s.room ? matchStandings(s.room) : []),
     winners: (s) => (s.room ? winners(s.room) : []),
@@ -360,8 +384,9 @@ export const useRoomStore = defineStore('room', {
         this.flash('Type a question for the room.')
         return
       }
-      if (!isAnswered(a)) {
-        this.flash('Type your own answer to it.')
+      const problem = answerProblem(a)
+      if (problem) {
+        this.flash(a ? problem : 'Type your own answer to it.')
         return
       }
       return this.guard(async () => {
@@ -374,8 +399,9 @@ export const useRoomStore = defineStore('room', {
 
     sendAnswer() {
       const text = this.answerDraft.trim()
-      if (!isAnswered(text)) {
-        this.flash('Type an answer first.')
+      const problem = answerProblem(text)
+      if (problem) {
+        this.flash(problem)
         return
       }
       return this.guard(async () => {
